@@ -185,6 +185,15 @@ export class FormStore {
     });
   }
 
+  /** 프로그램용 폼이 속한 박람회 id만 읽는다. 권한 가드처럼 박람회만 알면 되는 경로가 입력 필드 jsonb를 읽지 않게 한다. */
+  async findProgramExpoId(id: string): Promise<string | null> {
+    const form = await this.forms.findOne({
+      select: { expoId: true },
+      where: { id, purpose: FormPurpose.PROGRAM },
+    });
+    return form?.expoId ?? null;
+  }
+
   /** 박람회의 프로그램용 폼을 생성순으로 모두 조회한다. 입력 필드는 불러오지 않는다. */
   async findProgramsByExpoId(expoId: string): Promise<FormEntity[]> {
     return this.forms.find({

@@ -155,9 +155,7 @@ describe('관리자 박람회 접근 HTTP 계약', () => {
         {
           provide: FormStore,
           useValue: {
-            findProgramById: vi.fn(async () =>
-              programExpo === null ? null : { expoId: programExpo },
-            ),
+            findProgramExpoId: vi.fn(async () => programExpo),
           },
         },
         {

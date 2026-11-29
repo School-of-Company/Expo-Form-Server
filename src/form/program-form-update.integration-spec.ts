@@ -168,6 +168,34 @@ describe.skipIf(adminUrl === undefined)(
       ]);
     });
 
+    it('박람회 id만 찾을 때는 입력 필드 열을 읽지 않고, 프로그램용 폼이 아니거나 없으면 null이다', async () => {
+      const created = await createProgramForm('박람회 id만');
+      const registration = await store.save(
+        Object.assign(new FormEntity(), {
+          expoId,
+          purpose: FormPurpose.REGISTRATION,
+          title: '등록용',
+          informationText: '안내',
+          participationType: ParticipationType.TRAINEE,
+          applicationType: ApplicationType.FIELD,
+          startDate: new Date('2026-10-01T00:00:00Z'),
+          endDate: new Date('2026-10-31T00:00:00Z'),
+          occupationOpenAt: null,
+        }),
+        [field('이름')],
+      );
+
+      queries.length = 0;
+      await expect(store.findProgramExpoId(created.id)).resolves.toBe(expoId);
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).not.toContain('"fields"');
+
+      await expect(
+        store.findProgramExpoId(registration.id),
+      ).resolves.toBeNull();
+      await expect(store.findProgramExpoId(randomUUID())).resolves.toBeNull();
+    });
+
     it('같은 version을 들고 동시에 저장하면 한 명만 반영되고 다른 한 명은 CONFLICT다', async () => {
       const created = await createProgramForm('동시 수정');
       const [a, b] = await Promise.all([load(created.id), load(created.id)]);

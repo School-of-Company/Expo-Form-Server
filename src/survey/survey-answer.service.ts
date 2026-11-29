@@ -74,6 +74,7 @@ export class SurveyAnswerService {
       expoId,
       participationType,
       sessionId,
+      false,
     );
 
     const latest = await this.submissionStore.findLatestByKey(
@@ -196,12 +197,13 @@ export class SurveyAnswerService {
 
   /**
    * 세션으로 응답자의 전화번호를 확인하고 대상 설문을 찾는다. 세션 확인을 가장 먼저 해서, 인증되지 않은 요청은 다른
-   * 결과 없이 401만 받는다(#147).
+   * 결과 없이 401만 받는다(#147). 문항이 필요 없는 경로는 `withQuestions`를 false로 넘겨 문항 jsonb를 읽지 않는다.
    */
   private async resolveRespondent(
     expoId: string,
     participationType: ParticipationType,
     sessionId: string | undefined,
+    withQuestions = true,
   ): Promise<{ phoneNumber: string; survey: SurveyEntity }> {
     if (sessionId === undefined) {
       throw new ParticipantSessionException();
@@ -211,10 +213,12 @@ export class SurveyAnswerService {
       await this.userClient.resolveParticipantSession({ expoId, sessionId }),
     );
 
-    const survey = await this.surveyStore.findByExpoAndType(
-      expoId,
-      participationType,
-    );
+    const survey = withQuestions
+      ? await this.surveyStore.findByExpoAndType(expoId, participationType)
+      : await this.surveyStore.findHeaderByExpoAndType(
+          expoId,
+          participationType,
+        );
     if (!survey) {
       throw new SurveyNotFoundException();
     }
