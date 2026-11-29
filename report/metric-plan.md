@@ -349,7 +349,7 @@ concurrency:
 
 ### 파일과 리뷰
 
-- 위치는 `perf/limits.json`입니다. `{ "public-answers": { "queries.firstPage": 7, ... } }` 모양입니다.
+- 위치는 `perf/limits.json`입니다. 형식은 `report/metric-schema.md` 6장입니다. 지표마다 `max`와 계산 근거(`basis`: 실측값, 비율, 올림 방법)를 함께 둡니다.
 - 판정 규칙:
   - 판정은 PR head의 상한으로 합니다(상한 상향을 같은 PR에서 할 수 있게).
   - base와 다르면 그 행의 상한 칸에 `7 → 8 (변경)`처럼 표시하고, 댓글 상단에 경고를 띄웁니다.
