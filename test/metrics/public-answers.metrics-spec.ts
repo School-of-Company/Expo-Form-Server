@@ -15,6 +15,7 @@ import { DomainExceptionFilter } from '../../src/common/exceptions/domain-except
 import { InternalTokenGuard } from '../../src/common/http/internal-token.guard.js';
 import { namingStrategy } from '../../src/database/database.config.js';
 import { DeletedExpoStore } from '../../src/deleted-expo/deleted-expo.store.js';
+import { createExpoClient } from '../../src/expo-client/expo-client.factory.js';
 import { SurveyDrawResultEntity } from '../../src/survey/entities/survey-draw-result.entity.js';
 import { SurveyGiftClaimEntity } from '../../src/survey/entities/survey-gift-claim.entity.js';
 import { SurveyGiftPinEntity } from '../../src/survey/entities/survey-gift-pin.entity.js';
@@ -171,6 +172,8 @@ describe.skipIf(adminUrl === undefined)('public-answers 성능 지표', () => {
         new DeletedExpoStore(),
       ),
       new SurveyPublicAnswerStore(dataSource),
+      // 운영 모듈(ExpoClientModule)과 같은 팩토리로 만든다. 설정이 없으면 박람회 서비스를 부르지 않는 클라이언트가 된다.
+      createExpoClient(new ConfigService({})),
     );
     const module = await Test.createTestingModule({
       controllers: [InternalSurveyController],
