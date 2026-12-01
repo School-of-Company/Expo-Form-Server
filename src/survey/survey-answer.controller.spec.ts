@@ -231,6 +231,8 @@ describe('SurveyAnswerController 본인 응답 상태 조회 (#203)', () => {
           useValue: {
             findByExpoAndType: async (expoId: string) =>
               expoId === EXPO ? survey : null,
+            findHeaderByExpoAndType: async (expoId: string) =>
+              expoId === EXPO ? survey : null,
           },
         },
         {

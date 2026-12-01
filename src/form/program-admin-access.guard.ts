@@ -34,11 +34,11 @@ export class ProgramAdminAccessGuard extends ExpoAdminAccessGuard {
       type: 'param',
       data: 'formId',
     });
-    const form = await this.forms.findProgramById(formId);
-    if (form === null) {
+    const expoId = await this.forms.findProgramExpoId(formId);
+    if (expoId === null) {
       throw new FormNotFoundException();
     }
 
-    return form.expoId;
+    return expoId;
   }
 }
