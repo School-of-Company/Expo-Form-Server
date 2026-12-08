@@ -9,7 +9,7 @@
  *
  * CLI:
  *   node perf-report.cjs render --results <dir> [--baseline <dir>] [--limits-head <file>] [--limits-base <file>]
- *                               [--format-error <text>] --meta <json> --out <dir>
+ *                               [--format-error <text>] [--limits-error <text>] --meta <json> --out <dir>
  *   node perf-report.cjs should-write --meta <json> [--existing <file>] [--status-description <text>]
  *     (종료 코드 0 = 쓴다, 3 = 낡은 실행이라 건너뛴다)
  */
@@ -29,6 +29,8 @@ function escapeCell(input, max = CELL_MAX_CHARS) {
   let text = String(input)
     .replaceAll(/[\u0000-\u001F\u007F\u2028\u2029]+/gu, ' ')
     .replaceAll('\\', '\\\\')
+    .replaceAll('&', '&amp;')
+    .replaceAll('#', '#\u200B')
     .replaceAll('`', 'ˋ')
     .replaceAll('@', '@\u200B')
     .replaceAll('|', '\\|')
@@ -47,7 +49,7 @@ function escapeCell(input, max = CELL_MAX_CHARS) {
 // ---------- 검증 ----------
 
 const isNonNeg = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e12;
-const isStr = (value, max) => typeof value === 'string' && value.length <= max;
+const isStr = (value, max) => typeof value === 'string' && Array.from(value).length <= max;
 const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 스키마 v1 검사. perf-result-schema.jq 와 같은 규칙이다. 오류 문구에는 입력 값을 넣지 않는다. */
@@ -74,7 +76,7 @@ function validateResult(json, { fileName } = {}) {
   check(
     isPlainObject(json.params)
       && Object.keys(json.params).length <= 50
-      && Object.values(json.params).every((value) => ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 200),
+      && Object.values(json.params).every((value) => ['string', 'number', 'boolean'].includes(typeof value) && Array.from(String(value)).length <= 200),
     'params 형식이 틀림',
   );
   check(
@@ -124,12 +126,21 @@ function validateResult(json, { fileName } = {}) {
 
 /** 상한 파일은 최소한의 모양만 본다. 틀리면 null 로 다루고 호출자가 형식 오류로 알린다. */
 function validateLimits(json) {
-  return isPlainObject(json) && json.schemaVersion === 1 && isPlainObject(json.metricSets);
+  return isPlainObject(json)
+    && json.schemaVersion === 1
+    && isPlainObject(json.metricSets)
+    && Object.values(json.metricSets).every((set) => isPlainObject(set)
+      && (set.params === undefined || isPlainObject(set.params))
+      && isPlainObject(set.limits)
+      && Object.values(set.limits).every((limit) => isPlainObject(limit) && isNonNeg(limit.max)));
 }
 
 // ---------- 판정 ----------
 
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const canonical = (value) => (Array.isArray(value)
+  ? value.map(canonical)
+  : (isPlainObject(value) ? Object.fromEntries(Object.keys(value).toSorted().map((key) => [key, canonical(value[key])])) : value));
+const sameJson = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const sampleValues = (metric) => (metric.kind === 'invariant' ? metric.samples.map((sample) => sample.value) : [metric.value]);
 
 function limitFor(limits, metricSet, id) {
@@ -184,6 +195,8 @@ function judge({ result, baseline, limitsHead, limitsBase }) {
   const present = new Set(result.metrics.map((metric) => metric.id));
   const known = [...Object.keys(headSet?.limits ?? {}), ...baselineById.keys()];
   const missing = [...new Set(known)].filter((id) => !present.has(id));
+  // 상한이 걸린 지표가 결과에서 빠지면 판정을 피한 것이라 실패로 본다.
+  const missingLimited = missing.filter((id) => limitFor(limitsHead, set, id) !== null);
   limitsChanged ||= rows.some((row) => row.limit?.changed);
 
   return {
@@ -195,8 +208,9 @@ function judge({ result, baseline, limitsHead, limitsBase }) {
     limitsChanged,
     rows,
     missing,
+    missingLimited,
     detailsChanged: baseline ? !sameJson(baseline.details, result.details) : null,
-    pass: result.stable && !paramsMismatch && rows.every((row) => row.verdict !== 'fail'),
+    pass: result.stable && !paramsMismatch && missingLimited.length === 0 && rows.every((row) => row.verdict !== 'fail'),
   };
 }
 
@@ -251,7 +265,7 @@ const REASON_TEXT = {
   'over-limit': '❌ 상한 초과',
 };
 
-function renderTable(judgment, meta) {
+function renderTable(judgment, meta, maxRows = Infinity) {
   const baselineHead = meta.baselineSha
     ? `Baseline(develop@${meta.baselineSha.slice(0, 7)}${meta.baselineExact ? '' : ', base와 다름'})`
     : 'Baseline';
@@ -264,11 +278,14 @@ function renderTable(judgment, meta) {
   }
 
   if (judgment.paramsMismatch) {
-    lines.push('> ❌ 측정 조건(params)이 상한 파일의 조건과 다릅니다. 같은 상한으로 비교할 수 없습니다.', '');
+    lines.push('> ❌ 형식 오류: 측정 조건(params)이 상한 파일의 조건과 다릅니다. 같은 상한으로 비교할 수 없습니다.', '');
   }
 
   lines.push(`| 지표 | ${baselineHead} | This PR | Impact | 상한 | 통과 여부 |`, '|---|---|---|---|---|---|');
-  for (const row of judgment.rows) {
+  // 실패한 행을 먼저 남기고, 넘친 행은 개수만 적는다.
+  const ordered = judgment.rows.toSorted((a, b) => Number(b.verdict === 'fail') - Number(a.verdict === 'fail'));
+  const shown = ordered.slice(0, maxRows);
+  for (const row of shown) {
     const label = row.sampleLabels.length > 0
       ? `${escapeCell(row.label)} (${row.sampleLabels.map((text) => escapeCell(text, 40)).join(' / ')})`
       : escapeCell(row.label);
@@ -279,8 +296,13 @@ function renderTable(judgment, meta) {
     );
   }
 
+  if (shown.length < judgment.rows.length) {
+    lines.push(`| 외 ${judgment.rows.length - shown.length}개 행 생략 | | | | | |`);
+  }
+
   for (const id of judgment.missing) {
-    lines.push(`| — <sub>${escapeCell(id, 100)}</sub> (사라진 지표) | — | — | — | — | — |`);
+    const failed = judgment.missingLimited.includes(id);
+    lines.push(`| — <sub>${escapeCell(id, 100)}</sub> (사라진 지표) | — | — | — | — | ${failed ? '❌ 상한이 있는 지표가 사라짐' : '—'} |`);
   }
 
   const params = Object.entries(judgment.params)
@@ -298,8 +320,21 @@ function metaLine(meta) {
   return `<!-- perf-meta sha=${meta.sha} run=${meta.run} attempt=${meta.attempt} base=${meta.base ?? '-'} -->`;
 }
 
-/** 댓글 본문. 판정이 없고 형식 오류나 측정 실패만 있어도 만든다. */
-function renderComment({ judgments, meta, formatErrors = [], measureFailed = false }) {
+const COMMENT_MAX_CHARS = 60_000;
+
+/** 댓글 본문. GitHub 댓글 한도(65,536자)를 넘지 않게 표 행을 줄여 다시 만들고, 그래도 길면 자른다. */
+function renderComment(input) {
+  for (const maxRows of [Infinity, 30, 10, 0]) {
+    const body = renderCommentWith(input, maxRows);
+    if (body.length <= COMMENT_MAX_CHARS) {
+      return body;
+    }
+  }
+
+  return `${renderCommentWith(input, 0).slice(0, COMMENT_MAX_CHARS)}\n\n(본문이 길어 잘렸습니다)\n`;
+}
+
+function renderCommentWith({ judgments, meta, formatErrors = [], measureFailed = false }, maxRows) {
   const lines = [MARKER, metaLine(meta), ''];
   if (judgments.some((judgment) => judgment.limitsChanged)) {
     lines.push('> ⚠️ 이 PR은 상한 파일(perf/limits.json)을 바꿉니다. "(변경)" 칸을 확인하세요.', '');
@@ -324,7 +359,7 @@ function renderComment({ judgments, meta, formatErrors = [], measureFailed = fal
   }
 
   for (const judgment of judgments) {
-    lines.push(renderTable(judgment, meta), '');
+    lines.push(renderTable(judgment, meta, maxRows), '');
   }
 
   lines.push(`<sub>run ${meta.run}.${meta.attempt} · 측정 ${meta.sha.slice(0, 7)}${meta.baselineSha ? ` · 기준선 ${meta.baselineSha.slice(0, 7)}` : ''}</sub>`);
@@ -355,7 +390,11 @@ function renderStatus({ judgments, meta, formatErrors = [], measureFailed = fals
     }
 
     if (judgment.paramsMismatch) {
-      items.push('params 다름');
+      items.push('형식 오류(params 다름)');
+    }
+
+    for (const id of judgment.missingLimited) {
+      items.push(`${id} 사라짐`);
     }
 
     for (const row of judgment.rows.filter((candidate) => candidate.verdict === 'fail')) {
@@ -368,8 +407,12 @@ function renderStatus({ judgments, meta, formatErrors = [], measureFailed = fals
   }
 
   const state = failures.length === 0 ? 'success' : 'failure';
-  const total = judgments.reduce((sum, judgment) => sum + judgment.rows.length, 0);
-  const head = state === 'success' ? `✅ 지표 ${total}개 통과` : `❌ ${failures.join('; ')}`;
+  const rows = judgments.flatMap((judgment) => judgment.rows);
+  const passed = rows.filter((row) => row.verdict === 'pass').length;
+  const unjudged = rows.length - passed;
+  const head = state === 'success'
+    ? `✅ 지표 ${passed}개 통과${unjudged > 0 ? `, 판정 안 함 ${unjudged}개` : ''}`
+    : `❌ ${failures.join('; ')}`;
   const room = STATUS_MAX_CHARS - Array.from(suffix).length;
   return { state, description: `${truncateChars(head, room)}${suffix}` };
 }
@@ -386,13 +429,12 @@ function parseStatusRun(description) {
   return match ? { run: Number(match[1]), attempt: Number(match[2]) } : null;
 }
 
-/** 같은 sha 끼리는 run, attempt 를 숫자로 비교해 더 새롭거나 같을 때만 쓴다. 다른 sha 면 쓴다(head 비교는 워크플로우가 먼저 한다). */
+/**
+ * run, attempt 를 숫자로 비교해 더 새롭거나 같을 때만 쓴다. sha 와 상관없이 비교한다: 댓글은 PR 하나에 하나라,
+ * head 확인과 쓰기 사이에 끼어든 낡은 실행이 새 결과를 덮지 않게 한다(run id 는 저장소 안에서 커진다).
+ */
 function shouldWrite(existing, meta) {
   if (existing === null) {
-    return true;
-  }
-
-  if (existing.sha !== undefined && existing.sha !== meta.sha) {
     return true;
   }
 
@@ -452,7 +494,8 @@ function readJsonOrNull(file) {
   }
 
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return json === null ? undefined : json;
   } catch {
     return undefined;
   }
@@ -499,6 +542,15 @@ function render(args) {
   const limitsBase = readJsonOrNull(args['limits-base']);
   if (limitsHead !== null && (limitsHead === undefined || !validateLimits(limitsHead))) {
     errors.push('PR의 상한 파일 형식이 틀림');
+  }
+
+  if (args['limits-error']) {
+    errors.push(args['limits-error']);
+  }
+
+  // base 에 상한이 있는데 PR 쪽 상한 파일이 없으면 판정이 모두 꺼지므로 형식 오류로 본다.
+  if (limitsHead === null && limitsBase !== null) {
+    errors.push('PR에서 상한 파일이 사라짐');
   }
 
   const validBase = limitsBase && validateLimits(limitsBase) ? limitsBase : null;

@@ -221,7 +221,7 @@ test('커밋 상태 description 은 140자를 넘지 않고 끝의 run=<id>.<att
   assert.match(description, / · run=46228538662\.12$/u);
 });
 
-test('같은 sha 의 재실행은 run·attempt 를 숫자로 비교해 오래된 것을 건너뛴다', () => {
+test('재실행끼리는 sha 와 상관없이 run·attempt 를 숫자로 비교해 오래된 것을 건너뛴다', () => {
   const body = report.renderComment({
     judgments: [],
     meta: { ...meta, run: 10, attempt: 9 },
@@ -245,7 +245,17 @@ test('같은 sha 의 재실행은 run·attempt 를 숫자로 비교해 오래된
     report.shouldWrite(existing, {
       ...meta,
       sha: sha('c'),
-      run: 1,
+      run: 3,
+      attempt: 1,
+    }),
+    false,
+    '낡은 sha 의 이전 실행이 새 댓글을 덮으면 안 된다',
+  );
+  assert.equal(
+    report.shouldWrite(existing, {
+      ...meta,
+      sha: sha('c'),
+      run: 11,
       attempt: 1,
     }),
     true,
@@ -342,7 +352,130 @@ test('CLI render: 워크플로우가 넘긴 검사 실패 사유는 결과가 �
     '--out',
     out,
   ]);
-  assert.match(fs.readFileSync(path.join(out, 'comment.md'), 'utf8'), /- jq 스키마 검사 실패/u);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'status.json'), 'utf8')).state, 'failure');
+  assert.match(
+    fs.readFileSync(path.join(out, 'comment.md'), 'utf8'),
+    /- jq 스키마 검사 실패/u,
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(out, 'status.json'), 'utf8')).state,
+    'failure',
+  );
   fs.rmSync(out, { recursive: true });
+});
+
+test('PR 이 상한 파일을 지우거나 null·잘못된 max 로 바꾸면 형식 오류다', () => {
+  const run = (limitsFile) => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-report-'));
+    execFileSync(process.execPath, [
+      path.join(__dirname, 'perf-report.cjs'),
+      'render',
+      '--results',
+      path.join(fixtures, 'result-over'),
+      '--limits-head',
+      limitsFile,
+      '--limits-base',
+      path.join(fixtures, 'limits-base.json'),
+      '--meta',
+      JSON.stringify(meta),
+      '--out',
+      out,
+    ]);
+    const status = JSON.parse(
+      fs.readFileSync(path.join(out, 'status.json'), 'utf8'),
+    );
+    fs.rmSync(out, { recursive: true });
+    return status;
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-limits-'));
+  const write = (name, text) => {
+    fs.writeFileSync(path.join(dir, name), text);
+    return path.join(dir, name);
+  };
+
+  const bad = structuredClone(limitsBase);
+  bad.metricSets['public-answers'].limits['bytes.perRow'].max = '999';
+  for (const file of [
+    path.join(dir, 'missing.json'),
+    write('empty.json', ''),
+    write('null.json', 'null'),
+    write('bad.json', JSON.stringify(bad)),
+  ]) {
+    const status = run(file);
+    assert.equal(status.state, 'failure', file);
+    assert.match(status.description, /형식 오류/u, file);
+  }
+
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('상한이 걸린 지표가 결과에서 빠지면 실패다', () => {
+  const result = read('result-pass/public-answers.json');
+  result.metrics = result.metrics.filter(
+    (metric) => metric.id !== 'bytes.perRow',
+  );
+  const judgment = report.judge({
+    result,
+    baseline,
+    limitsHead: limitsBase,
+    limitsBase,
+  });
+  assert.deepEqual(judgment.missingLimited, ['bytes.perRow']);
+  assert.equal(judgment.pass, false);
+  assert.match(
+    report.renderStatus({ judgments: [judgment], meta }).description,
+    /bytes\.perRow 사라짐/u,
+  );
+});
+
+test('params 비교는 키 순서와 상관없다', () => {
+  const result = read('result-pass/public-answers.json');
+  result.params = Object.fromEntries(
+    Object.entries(result.params).toReversed(),
+  );
+  assert.equal(
+    report.judge({ result, baseline, limitsHead: limitsBase, limitsBase })
+      .paramsMismatch,
+    false,
+  );
+});
+
+test('& 엔티티와 # 이슈 참조도 무력화한다', () => {
+  const escaped = report.escapeCell('&#64;octocat owner/repo#1 &lt;b&gt;');
+  assert.doesNotMatch(escaped, /&#64;|&lt;/u);
+  assert.doesNotMatch(escaped, /#1/u);
+});
+
+test('상한이 없어 판정하지 않은 지표는 통과 개수에 넣지 않는다', () => {
+  const judgment = judgeFixture('result-pass', {
+    limitsHead: null,
+    limitsBase: null,
+  });
+  assert.match(
+    report.renderStatus({ judgments: [judgment], meta }).description,
+    /지표 2개 통과, 판정 안 함 4개/u,
+  );
+});
+
+test('댓글이 GitHub 한도에 가까우면 표 행을 줄이고 60,000자를 넘지 않는다', () => {
+  const judgments = Array.from({ length: 10 }, (_, index) => {
+    const result = read('result-pass/public-answers.json');
+    result.metricSet = `set-${index}`;
+    result.metrics = Array.from({ length: 100 }, (__, metricIndex) => ({
+      id: `m${metricIndex}.${'x'.repeat(90)}`,
+      label: '<'.repeat(120),
+      kind: 'max',
+      unit: 'bytes',
+      value: metricIndex,
+    }));
+    return report.judge({
+      result,
+      baseline: null,
+      limitsHead: null,
+      limitsBase: null,
+    });
+  });
+  const body = report.renderComment({ judgments, meta });
+  assert.ok(body.length <= 60_100, `길이 ${body.length}`);
+  assert.match(body, /외 \d+개 행 생략/u);
 });

@@ -17,8 +17,10 @@ permissions:
   statuses: write # perf-budget 커밋 상태
   contents: read # perf/limits.json 읽기
 
+# 대기 중인 실행은 그룹마다 하나만 남으므로 sha까지 넣어 다른 커밋의 보고가 서로 취소되지 않게 한다.
+# 순서는 head 재확인과 run·attempt 숫자 비교가 지킨다.
 concurrency:
-  group: perf-report-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  group: perf-report-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +39,7 @@ jobs:
       REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       # 기본 브랜치의 신뢰된 코드만 받는다(workflow_run의 기본 ref). PR head는 checkout하지 않는다.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -53,7 +55,8 @@ jobs:
 
           pr="$PR_FROM_EVENT"
           if [[ -z "$pr" ]]; then
-            pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq '[.[] | select(.state == "open")][0].number // empty')
+            pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+              --jq '[.[] | select(.state == "open" and .base.ref == "develop")][0].number // empty')
           fi
           [[ "$pr" =~ ^[0-9]+$ ]] || skip "PR을 찾지 못함"
 
@@ -64,77 +67,93 @@ jobs:
           [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]] || skip "base sha 형식이 틀림"
           { echo "skip=false"; echo "pr=$pr"; echo "base_sha=$base_sha"; } >> "$GITHUB_OUTPUT"
 
-      # 실행하지 않고 크기·개수·스키마만 본다. 실패 사유는 고정 문구로만 스크립트에 넘긴다.
+          # 아티팩트 하나를 id로 골라 받고, 압축을 풀기 전에 항목 수·이름·풀린 크기를 본 뒤, 파일마다 크기·스키마를 본다.
+          # 성공하면 0, 실패하면 사유를 출력하고 1을 돌려준다. 다음 단계들이 이 파일을 source해서 쓴다.
+          cat > "$WORK/fetch.sh" <<'EOF'
+          fetch_artifact() {
+            local run="$1" dir="$2" art
+            art=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.name == "perf-metrics" and .expired == false)] | sort_by(.created_at) | last // empty') \
+              || { echo "아티팩트 목록을 읽지 못함"; return 1; }
+            [[ -n "$art" ]] || { echo "perf-metrics 아티팩트가 없음"; return 1; }
+            local id size
+            id=$(jq -r '.id' <<< "$art"); size=$(jq -r '.size_in_bytes' <<< "$art")
+            [[ "$id" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || { echo "아티팩트 정보가 틀림"; return 1; }
+            (( size <= 1048576 )) || { echo "아티팩트가 1MB보다 큼"; return 1; }
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$dir.zip" || { echo "아티팩트를 받지 못함"; return 1; }
+            local names count total
+            names=$(zipinfo -1 "$dir.zip") || { echo "zip을 읽지 못함"; return 1; }
+            count=$(grep -c . <<< "$names" || true)
+            (( count >= 1 && count <= 10 )) || { echo "결과 파일 개수가 1~10개가 아님"; return 1; }
+            ! grep -qvE '^[a-z0-9-]{1,64}\.json$' <<< "$names" || { echo "결과 파일 이름이 틀림"; return 1; }
+            total=$(zipinfo -t "$dir.zip" | awk '{print $3}')
+            [[ "$total" =~ ^[0-9]+$ ]] && (( total <= 655360 )) || { echo "풀린 크기가 너무 큼"; return 1; }
+            mkdir -p "$dir"
+            unzip -q -n "$dir.zip" -d "$dir" || { echo "압축을 풀지 못함"; return 1; }
+            local file
+            for file in "$dir"/*; do
+              [[ -f "$file" && ! -L "$file" ]] || { echo "일반 파일이 아닌 항목이 있음"; return 1; }
+              (( $(stat -c %s "$file") <= 65536 )) || { echo "결과 파일이 64KB보다 큼"; return 1; }
+              jq -e -f .github/scripts/perf-result-schema.jq "$file" > /dev/null || { echo "jq 스키마 검사 실패"; return 1; }
+              [[ "$(basename "$file")" == "$(jq -r '.metricSet' "$file").json" ]] || { echo "파일 이름과 metricSet이 다름"; return 1; }
+            done
+          }
+          EOF
+
+      # 실패 사유는 고정 문구로만 스크립트에 넘긴다.
       - name: 측정 결과 받기와 검증
         id: result
         if: steps.target.outputs.skip == 'false' && github.event.workflow_run.conclusion == 'success'
         run: |
-          set -euo pipefail
-          dir="$WORK/result"
-          mkdir -p "$dir"
-          fail() { echo "error=$1" >> "$GITHUB_OUTPUT"; exit 0; }
-          size=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
-            --jq '[.artifacts[] | select(.name == "perf-metrics" and .expired == false)][0].size_in_bytes // empty')
-          [[ "$size" =~ ^[0-9]+$ ]] || fail "perf-metrics 아티팩트가 없음"
-          (( size <= 1048576 )) || fail "아티팩트가 1MB보다 큼"
-          gh run download "$RUN_ID" -R "$REPO" -n perf-metrics -D "$dir"
-          shopt -s nullglob
-          files=("$dir"/*)
-          (( ${#files[@]} >= 1 && ${#files[@]} <= 10 )) || fail "결과 파일 개수가 1~10개가 아님"
-          for file in "${files[@]}"; do
-            [[ -f "$file" && ! -L "$file" ]] || fail "일반 파일이 아닌 항목이 있음"
-            (( $(stat -c %s "$file") <= 65536 )) || fail "결과 파일이 64KB보다 큼"
-            jq -e -f .github/scripts/perf-result-schema.jq "$file" > /dev/null || fail "jq 스키마 검사 실패"
-            set_name=$(jq -r '.metricSet' "$file")
-            [[ "$(basename "$file")" == "$set_name.json" ]] || fail "파일 이름과 metricSet이 다름"
-          done
+          set -uo pipefail
+          source "$WORK/fetch.sh"
+          if ! reason=$(fetch_artifact "$RUN_ID" "$WORK/result"); then
+            rm -rf "$WORK/result"
+            echo "error=$reason" >> "$GITHUB_OUTPUT"
+          fi
 
       # 기준선 쪽 실패는 판정에 넣지 않는다. 받지 못하면 기준선 없이 진행한다.
       - name: 기준선 받기
         id: baseline
         if: steps.target.outputs.skip == 'false'
+        continue-on-error: true
         env:
           BASE_SHA: ${{ steps.target.outputs.base_sha }}
         run: |
-          set -euo pipefail
-          dir="$WORK/baseline"
-          mkdir -p "$dir"
-          usable() {
-            gh api "repos/$REPO/actions/runs/$1/artifacts" \
-              --jq '[.artifacts[] | select(.name == "perf-metrics" and .expired == false and .size_in_bytes <= 1048576)] | length > 0'
-          }
+          set -uo pipefail
+          source "$WORK/fetch.sh"
           runs="repos/$REPO/actions/workflows/perf-metrics.yml/runs"
           exact=true
-          id=$(gh api "$runs?head_sha=$BASE_SHA&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-          if [[ -z "$id" || "$(usable "$id")" != "true" ]]; then
-            exact=false
-            id=""
-            for candidate in $(gh api "$runs?branch=develop&event=push&status=success&per_page=10" --jq '.workflow_runs[].id'); do
-              if [[ "$(usable "$candidate")" == "true" ]]; then id="$candidate"; break; fi
-            done
-          fi
-          [[ "$id" =~ ^[0-9]+$ ]] || { echo "기준선 없음"; exit 0; }
-          sha=$(gh api "repos/$REPO/actions/runs/$id" --jq '.head_sha')
-          if gh run download "$id" -R "$REPO" -n perf-metrics -D "$dir"; then
-            for file in "$dir"/*; do
-              if [[ ! -f "$file" || -L "$file" ]] || (( $(stat -c %s "$file") > 65536 )) \
-                || ! jq -e -f .github/scripts/perf-result-schema.jq "$file" > /dev/null; then
-                rm -rf "$file"
-              fi
-            done
-            { echo "sha=$sha"; echo "exact=$exact"; } >> "$GITHUB_OUTPUT"
-          fi
+          candidates=$(gh api "$runs?head_sha=$BASE_SHA&event=push&status=success&per_page=1" --jq '.workflow_runs[].id' || true)
+          for id in $candidates FALLBACK $(gh api "$runs?branch=develop&event=push&status=success&per_page=10" --jq '.workflow_runs[].id' || true); do
+            if [[ "$id" == "FALLBACK" ]]; then exact=false; continue; fi
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            rm -rf "$WORK/baseline" "$WORK/baseline.zip"
+            if fetch_artifact "$id" "$WORK/baseline" > /dev/null; then
+              sha=$(gh api "repos/$REPO/actions/runs/$id" --jq '.head_sha' || true)
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+              { echo "sha=$sha"; echo "exact=$exact"; } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          rm -rf "$WORK/baseline"
+          echo "기준선 없음"
 
-      # PR head의 상한 파일은 checkout하지 않고 API로 내용만 읽는다.
+      # PR head의 상한 파일은 checkout하지 않고 API로 내용만 읽는다. 404(파일 없음)와 그 밖의 오류를 나눈다.
       - name: 상한 파일 읽기
+        id: limits
         if: steps.target.outputs.skip == 'false'
         env:
           BASE_SHA: ${{ steps.target.outputs.base_sha }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           for pair in "head:$HEAD_SHA" "base:$BASE_SHA"; do
-            gh api "repos/$REPO/contents/perf/limits.json?ref=${pair#*:}" -H "Accept: application/vnd.github.raw" \
-              > "$WORK/limits-${pair%%:*}.json" 2> /dev/null || : > "$WORK/limits-${pair%%:*}.json"
+            out="$WORK/limits-${pair%%:*}.json"
+            if ! gh api "repos/$REPO/contents/perf/limits.json?ref=${pair#*:}" -H "Accept: application/vnd.github.raw" \
+              > "$out" 2> "$out.err"; then
+              : > "$out"
+              grep -q "HTTP 404" "$out.err" || echo "error=상한 파일을 읽지 못함" >> "$GITHUB_OUTPUT"
+            fi
           done
 
       - name: 판정과 댓글 본문 만들기
@@ -144,6 +163,7 @@ jobs:
           BASELINE_SHA: ${{ steps.baseline.outputs.sha }}
           BASELINE_EXACT: ${{ steps.baseline.outputs.exact }}
           FORMAT_ERROR: ${{ steps.result.outputs.error }}
+          LIMITS_ERROR: ${{ steps.limits.outputs.error }}
         run: |
           set -euo pipefail
           meta=$(jq -nc \
@@ -156,11 +176,12 @@ jobs:
           node .github/scripts/perf-report.cjs render \
             --results "$WORK/result" --baseline "$WORK/baseline" \
             --limits-head "$WORK/limits-head.json" --limits-base "$WORK/limits-base.json" \
-            --format-error "$FORMAT_ERROR" --meta "$meta" --out "$WORK/out"
+            --format-error "$FORMAT_ERROR" --limits-error "$LIMITS_ERROR" --meta "$meta" --out "$WORK/out"
           cat "$WORK/out/comment.md" >> "$GITHUB_STEP_SUMMARY"
 
-      # 같은 sha의 재실행끼리는 댓글 메타와 상태 description의 run·attempt를 숫자로 비교해 오래된 것을 건너뛴다.
-      - name: 댓글과 커밋 상태 쓰기
+      # 같은 PR의 실행끼리는 댓글 메타와 상태 description의 run·attempt를 숫자로 비교해 오래된 것을 건너뛴다.
+      # 상태를 먼저 쓴다: 댓글 쓰기가 실패해도 판정은 남는다.
+      - name: 커밋 상태와 댓글 쓰기
         if: steps.target.outputs.skip == 'false'
         env:
           PR: ${{ steps.target.outputs.pr }}
@@ -171,9 +192,9 @@ jobs:
             | jq -s '.[0] // empty' > "$WORK/existing.json"
           comment_id=$(jq -r '.id // empty' "$WORK/existing.json")
           jq -r '.body // empty' "$WORK/existing.json" > "$WORK/existing.md"
-          status_description=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
-            --jq '[.statuses[] | select(.context == "perf-budget")][0].description // empty')
-          # 판정 전 마지막으로 head를 다시 본다. 그 사이 새 push가 있었으면 쓰지 않는다.
+          status_description=$(gh api "repos/$REPO/commits/$HEAD_SHA/statuses?per_page=100" \
+            --jq '[.[] | select(.context == "perf-budget")][0].description // empty')
+          # 쓰기 직전에 head를 다시 본다. 그 사이 새 push가 있었으면 쓰지 않는다.
           [[ "$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')" == "$HEAD_SHA" ]] || { echo "PR의 head가 바뀜"; exit 0; }
           set +e
           node .github/scripts/perf-report.cjs should-write --meta "$(cat "$WORK/meta.json")" \
@@ -183,12 +204,12 @@ jobs:
           if (( decision == 3 )); then echo "더 새로운 실행의 결과가 이미 있어 건너뜀"; exit 0; fi
           (( decision == 0 )) || exit "$decision"
 
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f context=perf-budget -f target_url="$REPORT_URL" \
+            -f state="$(jq -r '.state' "$WORK/out/status.json")" \
+            -f description="$(jq -r '.description' "$WORK/out/status.json")" > /dev/null
           if [[ -n "$comment_id" ]]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" -F "body=@$WORK/out/comment.md" > /dev/null
           else
             gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$WORK/out/comment.md" > /dev/null
           fi
-          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
-            -f context=perf-budget -f target_url="$REPORT_URL" \
-            -f state="$(jq -r '.state' "$WORK/out/status.json")" \
-            -f description="$(jq -r '.description' "$WORK/out/status.json")" > /dev/null
