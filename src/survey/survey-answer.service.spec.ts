@@ -55,6 +55,7 @@ describe('SurveyAnswerService', () => {
     resolveParticipantSession: Mock;
     findParticipant: Mock;
     findSurveyAnswerResult: Mock;
+    countRegisteredParticipants: Mock;
   };
   let expoClient: { findFeatures: Mock };
   let service: SurveyAnswerService;
@@ -70,6 +71,7 @@ describe('SurveyAnswerService', () => {
       resolveParticipantSession: vi.fn().mockResolvedValue('010-1234-5678'),
       findParticipant: vi.fn(),
       findSurveyAnswerResult: vi.fn(),
+      countRegisteredParticipants: vi.fn(),
     };
     submissionStore.findActiveByKey.mockResolvedValue(null);
     expoClient = {

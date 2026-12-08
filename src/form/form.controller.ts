@@ -108,6 +108,14 @@ export class FormController {
   })
   @ApiNoContentResponse({ description: '수정 완료' })
   @ApiErrorResponse(404, '해당 폼이 없음 (FORM_NOT_FOUND)')
+  @ApiErrorResponse(
+    409,
+    '신청을 받은 일반 참가자 폼의 문항을 바꾸려 함 (FORM_FIELDS_LOCKED). 문항이 그대로면 기간 등은 고칠 수 있다',
+  )
+  @ApiErrorResponse(
+    503,
+    '문항을 바꾸는데 유저 서비스에 신청 수를 확인할 수 없음 (EXTERNAL_SERVICE_UNAVAILABLE)',
+  )
   @ApiErrorResponse(410, '삭제된 박람회 (EXPO_DELETED)')
   @ExpoAdminAccess()
   @AdminChangeNotify('폼 수정')

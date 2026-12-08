@@ -78,6 +78,7 @@ describe('SurveyAnswerReconcileService', () => {
     resolveParticipantSession: Mock;
     findParticipant: Mock;
     findSurveyAnswerResult: Mock;
+    countRegisteredParticipants: Mock;
   };
   let dicoshot: { sendCustom: Mock };
   let service: SurveyAnswerReconcileService;
@@ -118,6 +119,7 @@ describe('SurveyAnswerReconcileService', () => {
       resolveParticipantSession: vi.fn(),
       findParticipant: vi.fn(),
       findSurveyAnswerResult: vi.fn(),
+      countRegisteredParticipants: vi.fn(),
     };
     dicoshot = { sendCustom: vi.fn().mockResolvedValue(true) };
     db = cursorDb();

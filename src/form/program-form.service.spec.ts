@@ -11,6 +11,7 @@ import {
   ProgramFormProtectionPendingException,
   ProgramFormTitleDuplicatedException,
 } from '../common/exceptions/domain.exception.js';
+import type { UserClient } from '../user-client/user-client.interface.js';
 import {
   CreateProgramFormRequestDto,
   UpdateProgramFormRequestDto,
@@ -111,7 +112,11 @@ describe('FormService 프로그램용 폼', () => {
       releaseProgramFormChange: vi.fn().mockResolvedValue(undefined),
       findFeatures: vi.fn(),
     };
-    service = new FormService(formStore as unknown as FormStore, expoClient);
+    service = new FormService(
+      formStore as unknown as FormStore,
+      expoClient,
+      {} as unknown as UserClient,
+    );
   });
 
   describe('createProgram', () => {
