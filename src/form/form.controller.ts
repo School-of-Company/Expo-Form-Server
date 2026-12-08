@@ -27,15 +27,32 @@ import { CreateFormRequestDto } from './dto/create-form.request.dto.js';
 import { CreateFormResponseDto } from './dto/create-form.response.dto.js';
 import { FindFormRequestDto } from './dto/find-form.request.dto.js';
 import { FormResponseDto } from './dto/form.response.dto.js';
+import { FormTemplateResponseDto } from './dto/form-template.response.dto.js';
 import { UpdateFormRequestDto } from './dto/update-form.request.dto.js';
 import { ApplicationType } from './entities/application-type.enum.js';
 import { FormService } from './form.service.js';
+import { FORM_TEMPLATES, FormCategory } from './form-templates.js';
+
 
 /** `/forms` HTTP 엔트리포인트. */
 @ApiTags('forms')
 @Controller('forms')
 export class FormController {
   constructor(private readonly formService: FormService) {}
+
+  /** 카테고리별 기본 문항. `:expoId` 라우트보다 먼저 선언해야 `templates`가 uuid 파이프에 걸리지 않는다. */
+  @ApiOperation({
+    summary: '카테고리별 기본 문항 조회',
+    description:
+      '행사 카테고리의 기본 신청 문항을 돌려준다. 클라이언트가 고친 뒤 폼 생성 요청의 dynamicForm으로 보낸다.',
+  })
+  @ApiOkResponse({ type: FormTemplateResponseDto })
+  @Get('templates/:category')
+  findTemplate(
+    @Param('category', new ParseEnumPipe(FormCategory)) category: FormCategory,
+  ): FormTemplateResponseDto {
+    return { dynamicForm: FORM_TEMPLATES[category] };
+  }
 
   /** 폼을 생성한다. 같은 조합의 폼이 이미 있으면 409가 나간다. */
   @ApiOperation({
