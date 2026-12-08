@@ -112,5 +112,5 @@ jobs:
           status: success
           title: Expo Form CI
           content: |
-            <@${{ secrets.DISCORD_USER_ID_1 }}> <@${{ secrets.DISCORD_USER_ID_2 }}>
+            <@${{ secrets.DISCORD_USER_ID_1 }}>
             확인해주세요.
