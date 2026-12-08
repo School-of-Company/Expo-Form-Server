@@ -135,29 +135,23 @@ describe('직업·소속 학교 필드 검증', () => {
     ).toContain('직업·소속 학교 필드는 폼에 하나씩만 둘 수 있습니다.');
   });
 
+  it('기본 유형을 빼고 운영자가 더한 유형을 둔 직업 필드도 받는다', () => {
+    const field = {
+      ...occupationField,
+      jsonData: { [Occupation.GENERAL]: '일반인', 구직자: '구직자', 바이어: '바이어' },
+    };
+    expect(errorsOf(formWith([nameField, field]))).toEqual([]);
+  });
+
   it.each([
     [
       '선택지 키가 순번이면',
       { ...occupationField, jsonData: { 1: '교사', 2: '학생', 3: '일반' } },
     ],
+    ['선택지가 없으면', { ...occupationField, jsonData: {} }],
     [
-      '필수 직업 값이 빠지면',
-      {
-        ...occupationField,
-        // 교사만 빼고 나머지는 다 있는 경우
-        jsonData: Object.fromEntries(
-          Object.entries(occupationField.jsonData).filter(
-            ([key]) => key !== 'TEACHER',
-          ),
-        ),
-      },
-    ],
-    [
-      '알 수 없는 키가 있으면',
-      {
-        ...occupationField,
-        jsonData: { ...occupationField.jsonData, unknown: '알 수 없음' },
-      },
+      '유형 이름이 30자를 넘으면',
+      { ...occupationField, jsonData: { ['가'.repeat(31)]: '긴 유형' } },
     ],
     [
       '드롭다운이 아니면',
@@ -165,7 +159,7 @@ describe('직업·소속 학교 필드 검증', () => {
     ],
   ])('직업 필드는 %s 거부한다', (_label, field) => {
     expect(errorsOf(formWith([nameField, field])).join('\n')).toContain(
-      '직업 필드는 선택지 키가 KINDERGARTEN_STUDENT, ELEMENTARY_STUDENT, MIDDLE_SCHOOL_STUDENT, HIGH_SCHOOL_STUDENT, PARENT, GENERAL, TEACHER, PRE_SERVICE_TEACHER(교직원 SCHOOL_STAFF은 생략 가능)인 드롭다운이어야 합니다.',
+      '직업 필드는 참가자 유형(최대 30자)을 선택지 키로 하나 이상 둔 드롭다운이어야 합니다.',
     );
   });
 
