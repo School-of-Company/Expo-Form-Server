@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "metricSets": {
+    "public-answers": {
+      "params": {
+        "n": 250,
+        "limit": 100,
+        "questions": "3/30",
+        "noiseRows": 1000
+      },
+      "basis": {
+        "measuredAt": "2026-11-29",
+        "runs": [
+          46224925150,
+          46224946981,
+          46225034428
+        ],
+        "branch": "develop",
+        "event": "push"
+      },
+      "limits": {
+        "queries.firstPage": {
+          "max": 7,
+          "basis": {
+            "measured": 7,
+            "factor": 1,
+            "rounding": "none"
+          }
+        },
+        "queries.nextPage": {
+          "max": 3,
+          "basis": {
+            "measured": 3,
+            "factor": 1,
+            "rounding": "none"
+          }
+        },
+        "bytes.firstPage": {
+          "max": 21504,
+          "basis": {
+            "measured": 16746,
+            "factor": 1.25,
+            "rounding": "ceil-1024"
+          }
+        },
+        "bytes.nextPage": {
+          "max": 21504,
+          "basis": {
+            "measured": 16746,
+            "factor": 1.25,
+            "rounding": "ceil-1024"
+          }
+        },
+        "bytes.total": {
+          "max": 53248,
+          "basis": {
+            "measured": 42052,
+            "factor": 1.25,
+            "rounding": "ceil-1024"
+          }
+        },
+        "bytes.perRow": {
+          "max": 175,
+          "basis": {
+            "measured": 159,
+            "factor": 1.1,
+            "rounding": "ceil"
+          }
+        }
+      }
+    }
+  }
+}

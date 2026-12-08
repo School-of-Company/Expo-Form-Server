@@ -23,6 +23,8 @@ const xoConfig: FlatXoConfig = [
       // 에이전트 스킬·하네스 문서와 예제는 제품 코드가 아니다.
       '.claude/**',
       '.agents/**',
+      // 다른 프로젝트에 그대로 복사해 쓰는 CI 스크립트(Node 표준 모듈만 쓰는 CJS)라 제품 코드 규칙을 적용하지 않는다.
+      '.github/scripts/**',
       // XO는 Markdown·JSON도 검사하지만 이 설정은 JS/TS 코드만 대상으로 한다.
       '**/*.md',
       '**/*.json',
