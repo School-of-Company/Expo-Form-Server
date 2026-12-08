@@ -33,11 +33,11 @@ type StatusErrors = {
   unauthorized?: (code: string | undefined) => Error | undefined;
 };
 
-/** 참가자 세션 응답 모양. `expiresAt`은 UTC 로컬 시각(`yyyy-MM-dd'T'HH:mm:ss`)이다. */
 const participantStatsResponseSchema = z.object({
   registeredParticipantCount: z.number().int().nonnegative(),
 });
 
+/** 참가자 세션 응답 모양. `expiresAt`은 UTC 로컬 시각(`yyyy-MM-dd'T'HH:mm:ss`)이다. */
 const participantSessionResponseSchema = z.object({
   expoId: z.string(),
   phoneNumber: z.string().regex(/^01\d{8,9}$/u),

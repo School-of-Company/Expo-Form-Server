@@ -522,13 +522,15 @@ function requireParticipationType(
   return participationType;
 }
 
-/** 저장된 필드와 요청 필드가 id를 빼고 같은지. jsonb는 키 순서를 바꾸므로 순서와 무관하게 비교한다. */
+/** 저장된 필드와 요청 필드가 id를 빼고 같은지. 조건부 표시가 위치를 가리키므로 순서도 본다. jsonb 키 순서는 무시된다. */
 function sameFields(
   stored: DynamicFormField[],
   requested: NewDynamicFormField[],
 ): boolean {
-  return isDeepStrictEqual(
-    stored.map(({ id: _id, ...field }) => field),
-    requested.map((field, index) => toStoredField(field, index)).map(({ id: _id, ...field }) => field),
+  return (
+    stored.length === requested.length &&
+    stored.every((field, index) =>
+      isDeepStrictEqual(field, toStoredField(requested[index], field.id)),
+    )
   );
 }

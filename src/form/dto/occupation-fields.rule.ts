@@ -7,10 +7,7 @@ import {
   triggerValuesOf,
 } from '../../json/field-spec.schema.js';
 import { DynamicFormType } from '../entities/dynamic-form-type.enum.js';
-import {
-  Occupation,
-  SCHOOL_OCCUPATIONS,
-} from '../../common/enums/occupation.enum.js';
+import { SCHOOL_OCCUPATIONS } from '../../common/enums/occupation.enum.js';
 
 type FieldLike = {
   formType: DynamicFormFieldType;
@@ -35,7 +32,7 @@ const schoolOccupations: string[] = [...SCHOOL_OCCUPATIONS];
  * - 일반 참가자 폼은 직업·소속 학교를 각각 최대 하나
  * - 교원연수자 폼은 소속 학교만 받는다(최대 하나). 연수자는 모두 교사라 직업은 묻지 않고, 소속 학교는
  *   조건 없이 항상 보이는 문장형 필드다 — 명찰에 소속을 찍으려면 반드시 받아야 하기 때문이다
- * - 일반 참가자 폼의 직업은 드롭다운이고 선택지 키가 참가자 유형 코드다. 기본 유형은 {@link Occupation} 값, 운영자가
+ * - 일반 참가자 폼의 직업은 드롭다운이고 선택지 키가 참가자 유형 코드다. 기본 유형은 `Occupation` 값, 운영자가
  *   박람회마다 더한 유형(바이어 등)은 이름 그대로가 키다(User 서비스 참가자 유형과 같은 규칙). 기본 유형은 빼도 되고,
  *   박람회 목록에 없는 키는 신청 때 User 서비스가 거절한다
  * - 일반 참가자 폼의 소속 학교는 직업 필드가 있어야 하고, 문장형이며, 직업이 교사·예비교사일

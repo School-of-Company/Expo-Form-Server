@@ -33,7 +33,6 @@ import { ApplicationType } from './entities/application-type.enum.js';
 import { FormService } from './form.service.js';
 import { FORM_TEMPLATES, FormCategory } from './form-templates.js';
 
-
 /** `/forms` HTTP 엔트리포인트. */
 @ApiTags('forms')
 @Controller('forms')

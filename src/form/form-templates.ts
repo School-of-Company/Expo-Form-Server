@@ -68,11 +68,8 @@ const occupationLabels: Record<
 const choices = (...values: string[]) =>
   Object.fromEntries(values.map((value, index) => [String(index + 1), value]));
 
-const students = {
-  [Occupation.ELEMENTARY_STUDENT]: '초등학생',
-  [Occupation.MIDDLE_SCHOOL_STUDENT]: '중학생',
-  [Occupation.HIGH_SCHOOL_STUDENT]: '고등학생',
-};
+const pick = (...keys: Array<keyof typeof occupationLabels>) =>
+  Object.fromEntries(keys.map((key) => [key, occupationLabels[key]]));
 
 /**
  * 참가자 유형 드롭다운. 기본 대상은 학생·일반인이고, 그 밖의 유형은 운영자가 박람회마다 더한 이름이 그대로 키다
@@ -81,8 +78,12 @@ const students = {
 const participantType = (...extraTypes: string[]) =>
   field('참가자 유형', DynamicFormFieldType.DROPDOWN, DynamicFormType.OCCUPATION, {
     jsonData: {
-      ...students,
-      [Occupation.GENERAL]: '일반인',
+      ...pick(
+        Occupation.ELEMENTARY_STUDENT,
+        Occupation.MIDDLE_SCHOOL_STUDENT,
+        Occupation.HIGH_SCHOOL_STUDENT,
+        Occupation.GENERAL,
+      ),
       ...Object.fromEntries(extraTypes.map((type) => [type, type])),
     },
   });
