@@ -9,7 +9,7 @@
  *
  * CLI:
  *   node perf-report.cjs render --results <dir> [--baseline <dir>] [--limits-head <file>] [--limits-base <file>]
- *                               --meta <json> --out <dir>
+ *                               [--format-error <text>] --meta <json> --out <dir>
  *   node perf-report.cjs should-write --meta <json> [--existing <file>] [--status-description <text>]
  *     (종료 코드 0 = 쓴다, 3 = 낡은 실행이라 건너뛴다)
  */
@@ -486,6 +486,10 @@ function render(args) {
   const meta = parseMetaArg(args.meta);
   const measureFailed = meta.measureConclusion !== undefined && meta.measureConclusion !== 'success';
   const { results, errors } = measureFailed ? { results: [], errors: [] } : loadResults(args.results);
+  // 워크플로우가 먼저 한 검사(jq -e, 아티팩트 크기)의 실패 사유. 고정 문구만 넘어온다.
+  if (!measureFailed && args['format-error']) {
+    errors.unshift(args['format-error']);
+  }
   const baselines = new Map(loadResults(args.baseline).results.map((json) => [json.metricSet, json]));
   if (baselines.size === 0) {
     meta.baselineSha = undefined;

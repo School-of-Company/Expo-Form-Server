@@ -327,3 +327,22 @@ test('CLI render: 결과 파일이 64KB 를 넘거나 개수가 많으면 형식
   assert.match(report.loadResults(dir).errors[0], /개수/u);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('CLI render: 워크플로우가 넘긴 검사 실패 사유는 결과가 유효해도 형식 오류로 남는다', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-report-'));
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'perf-report.cjs'),
+    'render',
+    '--results',
+    path.join(fixtures, 'result-pass'),
+    '--format-error',
+    'jq 스키마 검사 실패',
+    '--meta',
+    JSON.stringify(meta),
+    '--out',
+    out,
+  ]);
+  assert.match(fs.readFileSync(path.join(out, 'comment.md'), 'utf8'), /- jq 스키마 검사 실패/u);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'status.json'), 'utf8')).state, 'failure');
+  fs.rmSync(out, { recursive: true });
+});
