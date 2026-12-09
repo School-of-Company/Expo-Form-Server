@@ -126,11 +126,7 @@ export class FormService {
     // 여기까지 올 수 있다. 그럴 땐 DB 유니크 제약이 마지막으로 걸러주는데, 그 위반을 그대로
     // 두면 409가 아니라 500이 나간다 — 여기서 잡아 도메인 예외로 바꾼다.
     const saved = await mapUniqueViolation(
-      async () =>
-        this.formStore.save(
-          form,
-          dynamicForm,
-        ),
+      async () => this.formStore.save(form, dynamicForm),
       () => new FormAlreadyExistsException(),
     );
 
@@ -303,11 +299,7 @@ export class FormService {
     } satisfies FormFields);
 
     const saved = await mapUniqueViolation(
-      async () =>
-        this.formStore.save(
-          form,
-          dynamicForm,
-        ),
+      async () => this.formStore.save(form, dynamicForm),
       () => new ProgramFormTitleDuplicatedException(),
     );
 

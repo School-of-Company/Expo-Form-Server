@@ -11,7 +11,10 @@ import {
   FormOccupationOpenAtOutOfPeriodException,
 } from '../common/exceptions/domain.exception.js';
 import type { UserClient } from '../user-client/user-client.interface.js';
-import { type NewDynamicFormField, toStoredField } from './dynamic-form-field.js';
+import {
+  type NewDynamicFormField,
+  toStoredField,
+} from './dynamic-form-field.js';
 import { CreateFormRequestDto } from './dto/create-form.request.dto.js';
 import { ApplicationType } from './entities/application-type.enum.js';
 import { DynamicFormType } from './entities/dynamic-form-type.enum.js';
@@ -237,13 +240,12 @@ describe('FormService', () => {
           ...createDto,
           participantType: ParticipationType.STANDARD,
         }),
-      ).rejects.toThrow(
-        FormFieldsLockedException,
-      );
+      ).rejects.toThrow(FormFieldsLockedException);
       expect(formStore.updateWithFields).not.toHaveBeenCalled();
     });
 
-    it('문항이 그대로면 신청이 있어도 수정하고 기존 필드(id)를 유지한다', async () => {
+    // 문항 id 유지는 저장소의 matchExistingIds가 맡는다(program-form-update.integration-spec.ts).
+    it('문항이 그대로면 신청이 있어도 유저 서비스에 묻지 않고 수정한다', async () => {
       const stored = createDto.dynamicForm.map((field, index) =>
         toStoredField(field, 100 + index),
       );
@@ -253,7 +255,9 @@ describe('FormService', () => {
       await service.update(expoId, createDto);
 
       expect(userClient.countRegisteredParticipants).not.toHaveBeenCalled();
-      expect(formStore.updateWithFields.mock.calls[0][1]).toBeNull();
+      expect(formStore.updateWithFields.mock.calls[0][1]).toEqual(
+        createDto.dynamicForm,
+      );
     });
   });
 
