@@ -4,8 +4,8 @@ import { getMetricsRuntime } from '../metrics/metrics-runtime.js';
 import type { MetricsService, OutboxName } from '../metrics/metrics.service.js';
 
 /**
- * 아웃박스 릴레이를 한 번 실행한다. 같은 인스턴스에서 이전 실행이 아직 돌고 있으면(Kafka가 느릴 때) 겹쳐 돌지 않고,
- * 실행 결과(ok·error·skipped)와 걸린 시간을 메트릭으로 남긴다. 다른 인스턴스와의 중복은 각 store가 막는다.
+ * 아웃박스 릴레이를 한 번 실행한다. 같은 인스턴스에서 이전 실행이 아직 돌고 있으면 겹쳐 돌지 않는다. Kafka가 느리면
+ * 이런 일이 생긴다. 실행 결과 ok, error, skipped와 걸린 시간을 메트릭으로 남긴다. 다른 인스턴스와의 중복은 각 store가 막는다.
  */
 export async function runRelay(
   guard: { running: boolean },

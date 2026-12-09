@@ -136,7 +136,7 @@ describe('SurveyDrawResultRelayService', () => {
     );
   });
 
-  it('재시도 상한 설정이 잘못되면 실행 중이 아니라 생성(기동) 때 거부한다', () => {
+  it('재시도 상한 설정이 잘못되면 실행 중이 아니라 서비스를 만들 때 거부한다', () => {
     configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 'abc');
 
     expect(build).toThrow(
