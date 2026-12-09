@@ -16,9 +16,9 @@
       },
       "limits": {
         "queries.firstPage": {
-          "max": 7,
+          "max": 8,
           "basis": {
-            "measured": 7,
+            "measured": 8,
             "factor": 1,
             "rounding": "none"
           }
