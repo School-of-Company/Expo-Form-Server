@@ -12,6 +12,7 @@ import {
   type CircuitBreakerPolicy,
   type IPolicy,
 } from 'cockatiel';
+import { readIntEnv } from '../int-env.util.js';
 import {
   ExternalServiceError,
   isTimeoutError,
@@ -44,17 +45,7 @@ function isRetryable(error: unknown): boolean {
 }
 
 function readInteger(name: string, fallback: number, min: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === '') {
-    return fallback;
-  }
-
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < min) {
-    throw new Error(`${name} must be an integer of at least ${min}.`);
-  }
-
-  return value;
+  return readIntEnv(name, process.env[name], fallback, min);
 }
 
 /**
