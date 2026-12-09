@@ -7,10 +7,7 @@ import {
   triggerValuesOf,
 } from '../../json/field-spec.schema.js';
 import { DynamicFormType } from '../entities/dynamic-form-type.enum.js';
-import {
-  Occupation,
-  SCHOOL_OCCUPATIONS,
-} from '../../common/enums/occupation.enum.js';
+import { SCHOOL_OCCUPATIONS } from '../../common/enums/occupation.enum.js';
 
 type FieldLike = {
   formType: DynamicFormFieldType;
@@ -24,17 +21,8 @@ type FormLike = {
   dynamicForm: FieldLike[];
 };
 
-const occupationValues = Object.values(Occupation) as string[];
-
-/**
- * 폼 선택지에서 생략해도 되는 직업. 새 신청 선택지에서는 숨기지만(교직원은 교원 `TEACHER`로 신청),
- * 이미 저장된 폼과 답변·다른 서비스의 값 계약을 위해 enum에는 남기고 키를 넣은 폼도 계속 허용한다.
- */
-const optionalOccupations: string[] = [Occupation.SCHOOL_STAFF];
-
-const requiredOccupationValues = occupationValues.filter(
-  (value) => !optionalOccupations.includes(value),
-);
+/** 운영자가 박람회마다 더한 참가자 유형 이름의 최대 길이. User 서비스의 유형 저장 길이와 같다. */
+const MAX_CUSTOM_TYPE_LENGTH = 30;
 
 const schoolOccupations: string[] = [...SCHOOL_OCCUPATIONS];
 
@@ -44,8 +32,9 @@ const schoolOccupations: string[] = [...SCHOOL_OCCUPATIONS];
  * - 일반 참가자 폼은 직업·소속 학교를 각각 최대 하나
  * - 교원연수자 폼은 소속 학교만 받는다(최대 하나). 연수자는 모두 교사라 직업은 묻지 않고, 소속 학교는
  *   조건 없이 항상 보이는 문장형 필드다 — 명찰에 소속을 찍으려면 반드시 받아야 하기 때문이다
- * - 일반 참가자 폼의 직업은 드롭다운이고 선택지 키가 {@link Occupation} 값과 같다(교직원 `SCHOOL_STAFF`만 생략 가능) — 키가 고정돼야 답변 값으로
- *   학생·교사를 알아본다
+ * - 일반 참가자 폼의 직업은 드롭다운이고 선택지 키가 참가자 유형 코드다. 기본 유형은 `Occupation` 값, 운영자가
+ *   박람회마다 더한 유형(바이어 등)은 이름 그대로가 키다(User 서비스 참가자 유형과 같은 규칙). 기본 유형은 빼도 되고,
+ *   박람회 목록에 없는 키는 신청 때 User 서비스가 거절한다
  * - 일반 참가자 폼의 소속 학교는 직업 필드가 있어야 하고, 문장형이며, 직업이 교사·예비교사일
  *   때만 보이는 조건부 필드다(`otherJson.conditional.parentIndex`는 `dynamicForm` 안의 위치다)
  */
@@ -90,7 +79,7 @@ export function checkOccupationFields(
       !hasOccupationKeys(keys)
     ) {
       issue(
-        `직업 필드는 선택지 키가 ${requiredOccupationValues.join(', ')}(교직원 ${optionalOccupations.join(', ')}은 생략 가능)인 드롭다운이어야 합니다.`,
+        `직업 필드는 참가자 유형(최대 ${MAX_CUSTOM_TYPE_LENGTH}자)을 선택지 키로 하나 이상 둔 드롭다운이어야 합니다.`,
         occupationIndex,
       );
     }
@@ -118,11 +107,16 @@ export function checkOccupationFields(
   }
 }
 
-/** 필수 직업 키가 모두 있고, 그 밖에는 생략 가능한 직업 키만 있어야 한다. */
+/** 유형 키가 하나 이상이고 모두 비어 있지 않은 최대 30자여야 한다. 순번 키(`1`, `2`…)는 유형이 아니라 거절한다. */
 function hasOccupationKeys(keys: string[]): boolean {
   return (
-    requiredOccupationValues.every((value) => keys.includes(value)) &&
-    keys.every((key) => occupationValues.includes(key))
+    keys.length > 0 &&
+    keys.every(
+      (key) =>
+        key.trim().length > 0 &&
+        key.length <= MAX_CUSTOM_TYPE_LENGTH &&
+        !/^\d+$/u.test(key),
+    )
   );
 }
 

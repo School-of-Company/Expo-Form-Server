@@ -33,6 +33,10 @@ type StatusErrors = {
   unauthorized?: (code: string | undefined) => Error | undefined;
 };
 
+const participantStatsResponseSchema = z.object({
+  registeredParticipantCount: z.number().int().nonnegative(),
+});
+
 /** 참가자 세션 응답 모양. `expiresAt`은 UTC 로컬 시각(`yyyy-MM-dd'T'HH:mm:ss`)이다. */
 const participantSessionResponseSchema = z.object({
   expoId: z.string(),
@@ -125,6 +129,24 @@ export class HttpUserClient implements UserClient {
     return result === null
       ? null
       : { status: result.status, reason: result.reason ?? null };
+  }
+
+  async countRegisteredParticipants(expoId: string): Promise<number> {
+    const result = await this.request(
+      `/internal/expos/${encodeURIComponent(expoId)}/participant-stats`,
+      async (url, headers) =>
+        fetchJson(url, participantStatsResponseSchema, {
+          headers,
+          observe: { service: 'user', operation: 'participant_stats' },
+        }),
+    );
+
+    // 404는 계약에 없다(없는 박람회도 0건 200) — 받으면 장애로 본다.
+    if (result === null) {
+      throw new ExternalServiceUnavailableException();
+    }
+
+    return result.registeredParticipantCount;
   }
 
   /** 바디로 보내는 내부 API 호출. 실패 처리는 {@link request}와 같다. */

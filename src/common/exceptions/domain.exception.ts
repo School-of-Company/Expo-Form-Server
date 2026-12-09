@@ -44,6 +44,20 @@ export class FormAlreadyExistsException extends DomainException {
 }
 
 /**
+ * 이미 신청을 받은 폼의 문항을 바꾸려 할 때. 문항은 신청을 받기 전까지만 고칠 수 있다(#314 회의 결정) —
+ * 접수 기간 등 문항 외 값은 계속 고칠 수 있다.
+ */
+export class FormFieldsLockedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.FORM_FIELDS_LOCKED,
+      '신청을 받은 폼의 문항은 수정할 수 없습니다.',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/**
  * 폼 수정에서 `occupationOpenAt`을 생략해 기존 값을 유지하는데, 바뀐 접수 기간이 그 값을 벗어날 때.
  * 오픈 시각을 함께 보내거나(null이면 해제) 기간을 그 값이 들어가게 잡아야 한다.
  */
