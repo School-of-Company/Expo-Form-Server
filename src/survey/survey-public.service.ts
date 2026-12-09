@@ -111,6 +111,8 @@ export class SurveyPublicService {
     dto: FindPublicSurveyAnswersRequestDto,
   ): Promise<PublicSurveyAnswerPageResponseDto> {
     const survey = await this.findPublicSurvey(expoId);
+    // 머지 금지: perf-report 회귀 검증용으로 설문을 한 번 더 조회한다.
+    await this.findPublicSurvey(expoId);
     const cursor =
       dto.cursor === undefined ? null : decodeCursor(dto.cursor, survey.id);
     const snapshotAt =
