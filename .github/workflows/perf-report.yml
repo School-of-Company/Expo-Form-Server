@@ -35,7 +35,8 @@ jobs:
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       MEASURE_URL: ${{ github.event.workflow_run.html_url }}
-      PR_FROM_EVENT: ${{ github.event.workflow_run.pull_requests[0].number }}
+      # 같은 브랜치에 base가 다른 PR이 함께 있을 수 있어 배열 전체를 받아 develop base만 고른다(셸에는 끼우지 않고 jq로만 읽음).
+      PR_CANDIDATES: ${{ toJSON(github.event.workflow_run.pull_requests) }}
       REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       # 기본 브랜치의 신뢰된 코드만 받는다(workflow_run의 기본 ref). PR head는 checkout하지 않는다.
@@ -53,7 +54,7 @@ jobs:
           skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || skip "head sha 형식이 틀림"
 
-          pr="$PR_FROM_EVENT"
+          pr=$(jq -r '[.[] | select(.base.ref == "develop")][0].number // empty' <<< "$PR_CANDIDATES")
           if [[ -z "$pr" ]]; then
             pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
               --jq '[.[] | select(.state == "open" and .base.ref == "develop")][0].number // empty')
