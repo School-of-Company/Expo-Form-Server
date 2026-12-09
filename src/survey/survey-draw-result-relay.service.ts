@@ -32,6 +32,7 @@ export class SurveyDrawResultRelayService
 {
   private readonly logger = new Logger(SurveyDrawResultRelayService.name);
   private readonly producer: Producer;
+  private readonly maxRetryCount: number;
   private running = false;
 
   constructor(
@@ -41,6 +42,8 @@ export class SurveyDrawResultRelayService
     private readonly dicoshot: DicoshotService,
   ) {
     this.producer = kafka.producer();
+    // 잘못된 값이면 기동 때 거부한다. 주기마다 읽으면 앱은 뜨고 당첨 문자만 조용히 멈춘다.
+    this.maxRetryCount = resolveDrawMaxRetryCount((key) => config.get(key));
   }
 
   async onModuleInit(): Promise<void> {
@@ -67,9 +70,7 @@ export class SurveyDrawResultRelayService
     let published = 0;
     let result: 'ok' | 'error' = 'ok';
     try {
-      const maxRetryCount = resolveDrawMaxRetryCount((key) =>
-        this.config.get(key),
-      );
+      const { maxRetryCount } = this;
       const failures = await this.store.relayUnpublished(
         BATCH_SIZE,
         maxRetryCount,
