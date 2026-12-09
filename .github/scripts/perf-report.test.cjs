@@ -479,3 +479,39 @@ test('댓글이 GitHub 한도에 가까우면 표 행을 줄이고 60,000자를 
   assert.ok(body.length <= 60_100, `길이 ${body.length}`);
   assert.match(body, /외 \d+개 행 생략/u);
 });
+
+test('상한 파일에 있는 묶음이 결과에서 통째로 빠지면(이름 변경 등) 형식 오류다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-renamed-'));
+  const results = path.join(dir, 'results');
+  fs.mkdirSync(results);
+  const renamed = {
+    ...read('result-pass/public-answers.json'),
+    metricSet: 'renamed',
+  };
+  fs.writeFileSync(path.join(results, 'renamed.json'), JSON.stringify(renamed));
+  const out = path.join(dir, 'out');
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'perf-report.cjs'),
+    'render',
+    '--results',
+    results,
+    '--limits-head',
+    path.join(fixtures, 'limits-base.json'),
+    '--limits-base',
+    path.join(fixtures, 'limits-base.json'),
+    '--meta',
+    JSON.stringify(meta),
+    '--out',
+    out,
+  ]);
+  const status = JSON.parse(
+    fs.readFileSync(path.join(out, 'status.json'), 'utf8'),
+  );
+  assert.equal(status.state, 'failure');
+  assert.match(status.description, /형식 오류/u);
+  assert.match(
+    fs.readFileSync(path.join(out, 'comment.md'), 'utf8'),
+    /상한이 있는 지표 묶음이 결과에 없음: public-answers/u,
+  );
+  fs.rmSync(dir, { recursive: true });
+});

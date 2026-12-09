@@ -555,6 +555,14 @@ function render(args) {
 
   const validBase = limitsBase && validateLimits(limitsBase) ? limitsBase : null;
   const validHead = limitsHead && validateLimits(limitsHead) ? limitsHead : null;
+  // 상한이 있는 묶음이 결과에서 통째로 빠지면(예: metricSet 이름 변경) 판정을 피한 것이라 형식 오류로 본다.
+  if (validHead && errors.length === 0 && !measureFailed) {
+    const present = new Set(results.map((result) => result.metricSet));
+    for (const set of Object.keys(validHead.metricSets).filter((name) => !present.has(name))) {
+      errors.push(`상한이 있는 지표 묶음이 결과에 없음: ${set}`);
+    }
+  }
+
   const judgments = errors.length > 0
     ? []
     : results.map((result) => judge({ result, baseline: baselines.get(result.metricSet) ?? null, limitsHead: validHead, limitsBase: validBase }));
