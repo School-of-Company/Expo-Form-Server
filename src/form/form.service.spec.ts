@@ -244,6 +244,52 @@ describe('FormService', () => {
       expect(formStore.updateWithFields).not.toHaveBeenCalled();
     });
 
+    it('신청 수를 확인하지 못하면 503으로 거절하고 저장하지 않는다', async () => {
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm([]));
+      userClient.countRegisteredParticipants.mockRejectedValue(
+        new ExternalServiceUnavailableException(),
+      );
+
+      await expect(
+        service.update(expoId, {
+          ...createDto,
+          participantType: ParticipationType.STANDARD,
+        }),
+      ).rejects.toThrow(ExternalServiceUnavailableException);
+      expect(formStore.updateWithFields).not.toHaveBeenCalled();
+    });
+
+    it('교원연수자 폼은 신청 수를 묻지 않고 문항을 바꾼다', async () => {
+      formStore.findByExpoAndTypes.mockResolvedValue({
+        ...appliedForm([]),
+        participationType: ParticipationType.TRAINEE,
+      });
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await service.update(expoId, createDto);
+
+      expect(userClient.countRegisteredParticipants).not.toHaveBeenCalled();
+      expect(formStore.updateWithFields).toHaveBeenCalled();
+    });
+
+    it('문항 순서만 바꿔도 조건부 표시 위치가 달라지므로 신청이 있으면 막는다', async () => {
+      const second = { ...createDto.dynamicForm[0], title: '소속' };
+      const requested = [createDto.dynamicForm[0], second];
+      const stored = [second, createDto.dynamicForm[0]].map((field, index) =>
+        toStoredField(field, 100 + index),
+      );
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm(stored));
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await expect(
+        service.update(expoId, {
+          ...createDto,
+          participantType: ParticipationType.STANDARD,
+          dynamicForm: requested,
+        }),
+      ).rejects.toThrow(FormFieldsLockedException);
+    });
+
     // 문항 id 유지는 저장소의 matchExistingIds가 맡는다(program-form-update.integration-spec.ts).
     it('문항이 그대로면 신청이 있어도 유저 서비스에 묻지 않고 수정한다', async () => {
       const stored = createDto.dynamicForm.map((field, index) =>
