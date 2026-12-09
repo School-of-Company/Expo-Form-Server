@@ -1,4 +1,3 @@
-import process from 'node:process';
 import {
   Inject,
   Injectable,
@@ -10,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { Kafka, Producer } from 'kafkajs';
 import { KAFKA_CLIENT } from '../kafka/kafka.constants.js';
-import { getMetricsRuntime } from '../metrics/metrics-runtime.js';
+import { runRelay } from './relay-run.js';
 import { SurveyAnswerSubmissionEntity } from './entities/survey-answer-submission.entity.js';
 import { SurveyAnswerSubmissionStatus } from './entities/survey-answer-submission-status.enum.js';
 import {
@@ -40,7 +39,8 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
   private readonly producer: Producer;
   private readonly eventVersion: 1 | 2;
   private readonly settings: SurveyAnswerRelaySettings;
-  private running = false;
+  /** 같은 인스턴스에서 실행이 겹치지 않게 하는 표시. {@link runRelay}가 쓴다. */
+  private readonly guard = { running: false };
 
   constructor(
     @Inject(KAFKA_CLIENT) kafka: Kafka,
@@ -82,45 +82,30 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
   }
 
   async relay(): Promise<void> {
-    const metrics = getMetricsRuntime()?.service;
-    // 같은 인스턴스에서 이전 실행이 아직 돌고 있으면(Kafka가 느릴 때) 겹쳐 돌지 않는다. 다른 인스턴스와의
-    // 중복은 store가 행 잠금(`SKIP LOCKED`)으로 막는다.
-    if (this.running) {
-      this.logger.warn('이전 설문 답변 발행이 끝나지 않아 건너뜁니다.');
-      metrics?.recordRelayRun('answer', 'skipped');
-      return;
-    }
+    // 다른 인스턴스와의 중복은 store가 행 잠금(`SKIP LOCKED`)으로 막는다.
+    await runRelay(
+      this.guard,
+      'answer',
+      this.logger,
+      '이전 설문 답변 발행이 끝나지 않아 건너뜁니다.',
+      async (metrics) => {
+        let published = 0;
+        const failures = await this.drain((count) => {
+          published += count;
+        });
+        metrics?.recordPublished('answer', published, failures.length);
 
-    this.running = true;
-    const startedAt = process.hrtime.bigint();
-    let published = 0;
-    let result: 'ok' | 'error' = 'ok';
-    try {
-      const failures = await this.drain((count) => {
-        published += count;
-      });
-      metrics?.recordPublished('answer', published, failures.length);
-
-      for (const { submission, error } of failures) {
-        // 일시 실패는 store가 잡기 전 상태로 되돌려 다음 주기에 그대로 다시 잡힌다(RECEIVED는 계속 RECEIVED,
-        // PUBLISHED는 재시도 횟수를 쓰지 않는다). 영구 실패는 재시도 횟수를 쓰고 재발행 간격을 따른다.
-        // 전화번호가 실려 있는 요청 내용은 남기지 않는다.
-        this.logger.error(
-          `설문 답변 발행 실패: submissionId=${submission.id}`,
-          error,
-        );
-      }
-    } catch (error) {
-      result = 'error';
-      throw error;
-    } finally {
-      this.running = false;
-      metrics?.recordRelayRun(
-        'answer',
-        result,
-        Number(process.hrtime.bigint() - startedAt) / 1e9,
-      );
-    }
+        for (const { submission, error } of failures) {
+          // 일시 실패는 store가 잡기 전 상태로 되돌려 다음 주기에 그대로 다시 잡힌다(RECEIVED는 계속 RECEIVED,
+          // PUBLISHED는 재시도 횟수를 쓰지 않는다). 영구 실패는 재시도 횟수를 쓰고 재발행 간격을 따른다.
+          // 전화번호가 실려 있는 요청 내용은 남기지 않는다.
+          this.logger.error(
+            `설문 답변 발행 실패: submissionId=${submission.id}`,
+            error,
+          );
+        }
+      },
+    );
   }
 
   /**
