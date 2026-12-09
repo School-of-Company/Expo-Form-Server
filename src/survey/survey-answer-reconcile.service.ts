@@ -222,13 +222,11 @@ export class SurveyAnswerReconcileService {
     eventId: string,
     result: SurveyAnswerEventResult,
   ): Promise<boolean> {
-    return result.status === 'STORED'
-      ? this.store.markFinal(eventId, SurveyAnswerSubmissionStatus.STORED, null)
-      : this.store.markFinal(
-          eventId,
-          SurveyAnswerSubmissionStatus.REJECTED,
-          result.reason,
-        );
+    return this.store.markFinal(
+      eventId,
+      SurveyAnswerSubmissionStatus[result.status],
+      result.status === 'REJECTED' ? result.reason : null,
+    );
   }
 
   private async findResult(
