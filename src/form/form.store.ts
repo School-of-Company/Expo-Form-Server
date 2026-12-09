@@ -163,16 +163,7 @@ export class FormStore {
         }
       }
 
-      // 폼을 읽은 뒤 다른 요청이 먼저 고쳤다면 `form.version`은 낡은 값이다. 그대로 저장한 뒤 +1 하면
-      // 버전이 거꾸로 가므로, 잠근 뒤 읽은 현재 값으로 맞춘 다음 올린다.
-      form.version = locked.version;
-      form.dynamicForms = await this.withIds(
-        manager,
-        fields,
-        locked.dynamicForms,
-      );
-      await manager.save(FormEntity, form);
-      await manager.increment(FormEntity, { id: form.id }, 'version', 1);
+      await this.replaceFields(manager, form, fields, locked);
 
       return 'UPDATED';
     });
@@ -248,17 +239,30 @@ export class FormStore {
         return { status: 'PERIOD_SHRUNK' };
       }
 
-      form.version = locked.version;
-      form.dynamicForms = await this.withIds(
-        manager,
-        fields,
-        locked.dynamicForms,
-      );
-      await manager.save(FormEntity, form);
-      await manager.increment(FormEntity, { id: form.id }, 'version', 1);
+      await this.replaceFields(manager, form, fields, locked);
 
       return { status: 'UPDATED', version: locked.version + 1 };
     });
+  }
+
+  /**
+   * 잠근 행 기준으로 입력 필드를 바꿔 저장하고 버전을 1 올린다. 폼을 읽은 뒤 다른 요청이 먼저 고쳤다면 `form.version`은
+   * 낡은 값이라 그대로 저장한 뒤 +1 하면 버전이 거꾸로 가므로, 잠근 뒤 읽은 현재 값으로 맞춘 다음 올린다.
+   */
+  private async replaceFields(
+    manager: EntityManager,
+    form: FormEntity,
+    fields: NewDynamicFormField[],
+    locked: Pick<FormEntity, 'version' | 'dynamicForms'>,
+  ): Promise<void> {
+    form.version = locked.version;
+    form.dynamicForms = await this.withIds(
+      manager,
+      fields,
+      locked.dynamicForms,
+    );
+    await manager.save(FormEntity, form);
+    await manager.increment(FormEntity, { id: form.id }, 'version', 1);
   }
 
   /** 기존 필드와 짝이 맞으면 그 id를, 아니면 `dynamic_form_id_seq`에서 받은 id를 작성 순서대로 붙인다. */
