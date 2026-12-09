@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ParticipationType } from '../common/enums/participation-type.enum.js';
 import {
@@ -9,12 +10,17 @@ import {
   FormVersionConflictException,
   ProgramFormProtectionPendingException,
   ProgramFormTitleDuplicatedException,
+  FormFieldsLockedException,
 } from '../common/exceptions/domain.exception.js';
 import { mapUniqueViolation } from '../common/exceptions/postgres-error.util.js';
 import {
   EXPO_CLIENT,
   type ExpoClient,
 } from '../expo-client/expo-client.interface.js';
+import {
+  USER_CLIENT,
+  type UserClient,
+} from '../user-client/user-client.interface.js';
 import {
   CreateFormRequestDto,
   isOccupationOpenAtInPeriod,
@@ -37,6 +43,11 @@ import { ApplicationType } from './entities/application-type.enum.js';
 import { FormPurpose } from './entities/form-purpose.enum.js';
 import { FormEntity } from './entities/form.entity.js';
 import { FormStore } from './form.store.js';
+import {
+  type DynamicFormField,
+  type NewDynamicFormField,
+  toStoredField,
+} from './dynamic-form-field.js';
 
 /**
  * 폼을 새로 만들 때 우리가 직접 채워야 하는 필드들 — id와 감사 컬럼은 DB/TypeORM이 정한다. 입력 필드는 id를
@@ -69,6 +80,7 @@ export class FormService {
   constructor(
     private readonly formStore: FormStore,
     @Inject(EXPO_CLIENT) private readonly expoClient: ExpoClient,
+    @Inject(USER_CLIENT) private readonly userClient: UserClient,
   ) {}
 
   /**
@@ -114,11 +126,7 @@ export class FormService {
     // 여기까지 올 수 있다. 그럴 땐 DB 유니크 제약이 마지막으로 걸러주는데, 그 위반을 그대로
     // 두면 409가 아니라 500이 나간다 — 여기서 잡아 도메인 예외로 바꾼다.
     const saved = await mapUniqueViolation(
-      async () =>
-        this.formStore.save(
-          form,
-          dynamicForm,
-        ),
+      async () => this.formStore.save(form, dynamicForm),
       () => new FormAlreadyExistsException(),
     );
 
@@ -142,6 +150,8 @@ export class FormService {
    *
    * @throws {FormNotFoundException} 해당 조합의 폼이 없을 때(수정하는 사이 삭제된 경우 포함)
    * @throws {FormOccupationOpenAtOutOfPeriodException} 유지한 오픈 시각이 바뀐 접수 기간을 벗어날 때
+   * @throws {FormFieldsLockedException} 신청을 받은 일반 참가자 폼의 문항을 바꾸려 할 때
+   * @throws {ExternalServiceUnavailableException} 문항을 바꾸는데 유저 서비스에 신청 수를 확인할 수 없을 때
    * @throws {ExpoDeletedException} 삭제된 박람회일 때
    */
   async update(expoId: string, dto: UpdateFormRequestDto): Promise<void> {
@@ -170,6 +180,18 @@ export class FormService {
       participationType: participantType,
       occupationOpenAt,
     } satisfies UpdatableFormFields);
+
+    // 문항 id 유지는 저장소가 맡는다(matchExistingIds). 여기서는 문항을 바꾸려는지만 본다.
+    const fieldsChanged = !sameFields(form.dynamicForms, dynamicForm);
+    // 문항은 신청을 받기 전까지만 고친다(#314). 신청 수는 일반 참가자만 셀 수 있어 교원연수자 폼은 막지 않는다.
+    // shortcut: 확인과 저장 사이에 들어온 신청은 막지 못한다. 문제가 되면 신청 서비스와 잠금을 맞춘다.
+    if (
+      fieldsChanged &&
+      form.participationType === ParticipationType.STANDARD &&
+      (await this.userClient.countRegisteredParticipants(expoId)) > 0
+    ) {
+      throw new FormFieldsLockedException();
+    }
 
     const fields = dynamicForm;
 
@@ -277,11 +299,7 @@ export class FormService {
     } satisfies FormFields);
 
     const saved = await mapUniqueViolation(
-      async () =>
-        this.formStore.save(
-          form,
-          dynamicForm,
-        ),
+      async () => this.formStore.save(form, dynamicForm),
       () => new ProgramFormTitleDuplicatedException(),
     );
 
@@ -494,4 +512,17 @@ function requireParticipationType(
   }
 
   return participationType;
+}
+
+/** 저장된 필드와 요청 필드가 id를 빼고 같은지. 조건부 표시가 위치를 가리키므로 순서도 본다. jsonb 키 순서는 무시된다. */
+function sameFields(
+  stored: DynamicFormField[],
+  requested: NewDynamicFormField[],
+): boolean {
+  return (
+    stored.length === requested.length &&
+    stored.every((field, index) =>
+      isDeepStrictEqual(field, toStoredField(requested[index], field.id)),
+    )
+  );
 }

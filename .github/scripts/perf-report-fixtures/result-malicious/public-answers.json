@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "metricSet": "public-answers",
+  "title": "`rm -rf` @everyone [x](https://evil.example) <img src=x>\n| injected |",
+  "source": {
+    "sha": null,
+    "baseSha": null,
+    "event": "pull_request",
+    "runId": 1,
+    "runAttempt": 1
+  },
+  "env": {
+    "node": "v26.13.1",
+    "postgres": "17.11"
+  },
+  "params": {
+    "n": 250,
+    "limit": 100,
+    "questions": "3/30",
+    "noiseRows": 1000
+  },
+  "metrics": [
+    {
+      "id": "queries.firstPage",
+      "label": "첫 페이지 쿼리 수",
+      "kind": "invariant",
+      "unit": "count",
+      "value": 7,
+      "samples": [
+        {
+          "label": "`@a` [l](http://e)",
+          "value": 7
+        },
+        {
+          "label": "2N=500",
+          "value": 7
+        },
+        {
+          "label": "questions=30",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "id": "queries.nextPage",
+      "label": "다음 페이지 쿼리 수",
+      "kind": "invariant",
+      "unit": "count",
+      "value": 2,
+      "samples": [
+        {
+          "label": "N=250",
+          "value": 2
+        },
+        {
+          "label": "2N=500",
+          "value": 2
+        },
+        {
+          "label": "questions=30",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "bytes.firstPage",
+      "label": "```\n@octocat https://evil.example www.evil.example <script>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "kind": "max",
+      "unit": "bytes",
+      "value": 16800
+    },
+    {
+      "id": "bytes.nextPage",
+      "label": "다음 페이지 바이트",
+      "kind": "max",
+      "unit": "bytes",
+      "value": 16746
+    },
+    {
+      "id": "bytes.total",
+      "label": "전체 바이트 (N=250)",
+      "kind": "max",
+      "unit": "bytes",
+      "value": 42052
+    },
+    {
+      "id": "bytes.perRow",
+      "label": "행당 바이트",
+      "kind": "max",
+      "unit": "bytes",
+      "value": 159
+    }
+  ],
+  "details": {
+    "sql.firstPage": [
+      "SELECT 1"
+    ],
+    "sql.nextPage": [
+      "SELECT 2"
+    ]
+  },
+  "stable": true
+}

@@ -10,6 +10,10 @@ import {
 } from '../common/exceptions/domain.exception.js';
 import { mapUniqueViolation } from '../common/exceptions/postgres-error.util.js';
 import { normalizePhoneNumber } from '../common/phone-number.util.js';
+import {
+  EXPO_CLIENT,
+  type ExpoClient,
+} from '../expo-client/expo-client.interface.js';
 import { buildAnswerSchema } from '../json/answer-spec.schema.js';
 import {
   USER_CLIENT,
@@ -22,6 +26,7 @@ import { SurveyAnswerSubmissionEntity } from './entities/survey-answer-submissio
 import { toQuestionSnapshots } from './question-snapshot.js';
 import { SurveyAnswerSubmissionStatus } from './entities/survey-answer-submission-status.enum.js';
 import { SurveyAnswerSubmissionStore } from './survey-answer-submission.store.js';
+import { assertSurveyAcceptsAnswers } from './survey-feature-policy.js';
 import { SurveyStore } from './survey.store.js';
 
 /** 제출 기록을 새로 만들 때 채워야 하는 값들 — id와 감사 컬럼은 DB/TypeORM이 정한다. */
@@ -46,6 +51,7 @@ export class SurveyAnswerService {
     private readonly surveyStore: SurveyStore,
     private readonly submissionStore: SurveyAnswerSubmissionStore,
     @Inject(USER_CLIENT) private readonly userClient: UserClient,
+    @Inject(EXPO_CLIENT) private readonly expoClient: ExpoClient,
   ) {}
 
   /**
@@ -68,6 +74,7 @@ export class SurveyAnswerService {
       expoId,
       participationType,
       sessionId,
+      false,
     );
 
     const latest = await this.submissionStore.findLatestByKey(
@@ -87,8 +94,8 @@ export class SurveyAnswerService {
 
   /**
    * 참가자 세션으로 응답자를 확인하고, 저장된 문항 스펙으로 답변을 검증한 뒤 접수 기록을 남긴다.
-   * 접수 시점에 설문의 누적 응답 수를 늘린다 — 유저 서비스가 나중에 거절하면
-   * {@link SurveyAnswerResultConsumer}가 되돌린다.
+   * 접수 기록은 남기는 순간 설문의 응답 수에 잡힌다 — 유저 서비스가 나중에 거절하면
+   * {@link SurveyAnswerResultConsumer}가 거절로 바꿔 응답 수에서 빠진다.
    *
    * 응답자는 본문의 전화번호가 아니라 세션의 검증된 전화번호로 정한다(#147). 본문 번호를 믿으면
    * 토큰 없이 남의 번호로 대신 제출하거나, 404/400 차이로 번호의 등록 여부를 알아낼 수 있다.
@@ -105,6 +112,7 @@ export class SurveyAnswerService {
    * @throws {ExternalServiceUnavailableException} 유저 서비스에서 응답을 받지 못했을 때
    * @throws {SurveyAnswerInvalidException} 답변이 문항 스펙(필수 여부·선택지·최대 선택 개수)과
    *   맞지 않을 때
+   * @throws {SurveyFeatureDisabledException} 박람회 설정에서 설문이 꺼져 있을 때(409)
    * @throws {SurveyAnswerAlreadyExistsException} 같은 응답자의 활성(= 거절되지 않은) 제출
    *   기록이 이미 있을 때
    */
@@ -119,6 +127,7 @@ export class SurveyAnswerService {
       participationType,
       sessionId,
     );
+    await assertSurveyAcceptsAnswers(this.expoClient, survey.expoId);
 
     // 이 설문의 참여자군 테이블에서만 찾는다. 다른 참여자군으로 등록된 번호도 "없음"으로 돌아오므로,
     // 등록되지 않은 경우와 참여자군이 안 맞는 경우가 같은 예외로 묶인다.
@@ -158,6 +167,8 @@ export class SurveyAnswerService {
       retryCount: 0,
       publishedAt: null,
       eventVersion: null,
+      // 응답 수는 totalAnswers를 늘리지 않고 이 행으로 센다(SurveyStore.countAnswers).
+      countedInTotal: false,
       payload: {
         answers: result.data,
         personalInformationStatus: dto.personalInformationStatus,
@@ -186,12 +197,13 @@ export class SurveyAnswerService {
 
   /**
    * 세션으로 응답자의 전화번호를 확인하고 대상 설문을 찾는다. 세션 확인을 가장 먼저 해서, 인증되지 않은 요청은 다른
-   * 결과 없이 401만 받는다(#147).
+   * 결과 없이 401만 받는다(#147). 문항이 필요 없는 경로는 `withQuestions`를 false로 넘겨 문항 jsonb를 읽지 않는다.
    */
   private async resolveRespondent(
     expoId: string,
     participationType: ParticipationType,
     sessionId: string | undefined,
+    withQuestions = true,
   ): Promise<{ phoneNumber: string; survey: SurveyEntity }> {
     if (sessionId === undefined) {
       throw new ParticipantSessionException();
@@ -201,10 +213,12 @@ export class SurveyAnswerService {
       await this.userClient.resolveParticipantSession({ expoId, sessionId }),
     );
 
-    const survey = await this.surveyStore.findByExpoAndType(
-      expoId,
-      participationType,
-    );
+    const survey = withQuestions
+      ? await this.surveyStore.findByExpoAndType(expoId, participationType)
+      : await this.surveyStore.findHeaderByExpoAndType(
+          expoId,
+          participationType,
+        );
     if (!survey) {
       throw new SurveyNotFoundException();
     }

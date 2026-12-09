@@ -6,10 +6,15 @@ import {
   ExpoNotFoundException,
   ExternalServiceUnavailableException,
   FormAlreadyExistsException,
+  FormFieldsLockedException,
   FormNotFoundException,
   FormOccupationOpenAtOutOfPeriodException,
 } from '../common/exceptions/domain.exception.js';
-import type { NewDynamicFormField } from './dynamic-form-field.js';
+import type { UserClient } from '../user-client/user-client.interface.js';
+import {
+  type NewDynamicFormField,
+  toStoredField,
+} from './dynamic-form-field.js';
 import { CreateFormRequestDto } from './dto/create-form.request.dto.js';
 import { ApplicationType } from './entities/application-type.enum.js';
 import { DynamicFormType } from './entities/dynamic-form-type.enum.js';
@@ -59,10 +64,13 @@ describe('FormService', () => {
     findPeriod: Mock;
     reserveProgramFormUpdate: Mock;
     releaseProgramFormChange: Mock;
+    findFeatures: Mock;
   };
+  let userClient: { countRegisteredParticipants: Mock };
   let service: FormService;
 
   beforeEach(() => {
+    userClient = { countRegisteredParticipants: vi.fn().mockResolvedValue(0) };
     formStore = {
       findByExpoAndTypes: vi.fn(),
       existsByExpoAndTypes: vi.fn(),
@@ -76,8 +84,13 @@ describe('FormService', () => {
       findPeriod: vi.fn(),
       reserveProgramFormUpdate: vi.fn(),
       releaseProgramFormChange: vi.fn(),
+      findFeatures: vi.fn(),
     };
-    service = new FormService(formStore as unknown as FormStore, expoClient);
+    service = new FormService(
+      formStore as unknown as FormStore,
+      expoClient,
+      userClient as unknown as UserClient,
+    );
   });
 
   describe('create', () => {
@@ -209,6 +222,88 @@ describe('FormService', () => {
       ];
       expect(fields).toHaveLength(1);
       expect(fields[0].title).toBe('참여 형태');
+    });
+
+    const appliedForm = (dynamicForms: unknown[]) =>
+      ({
+        ...existingForm,
+        participationType: ParticipationType.STANDARD,
+        dynamicForms,
+      }) as unknown as FormEntity;
+
+    it('신청을 받은 일반 참가자 폼의 문항은 바꿀 수 없다', async () => {
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm([]));
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await expect(
+        service.update(expoId, {
+          ...createDto,
+          participantType: ParticipationType.STANDARD,
+        }),
+      ).rejects.toThrow(FormFieldsLockedException);
+      expect(formStore.updateWithFields).not.toHaveBeenCalled();
+    });
+
+    it('신청 수를 확인하지 못하면 503으로 거절하고 저장하지 않는다', async () => {
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm([]));
+      userClient.countRegisteredParticipants.mockRejectedValue(
+        new ExternalServiceUnavailableException(),
+      );
+
+      await expect(
+        service.update(expoId, {
+          ...createDto,
+          participantType: ParticipationType.STANDARD,
+        }),
+      ).rejects.toThrow(ExternalServiceUnavailableException);
+      expect(formStore.updateWithFields).not.toHaveBeenCalled();
+    });
+
+    it('교원연수자 폼은 신청 수를 묻지 않고 문항을 바꾼다', async () => {
+      formStore.findByExpoAndTypes.mockResolvedValue({
+        ...appliedForm([]),
+        participationType: ParticipationType.TRAINEE,
+      });
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await service.update(expoId, createDto);
+
+      expect(userClient.countRegisteredParticipants).not.toHaveBeenCalled();
+      expect(formStore.updateWithFields).toHaveBeenCalled();
+    });
+
+    it('문항 순서만 바꿔도 조건부 표시 위치가 달라지므로 신청이 있으면 막는다', async () => {
+      const second = { ...createDto.dynamicForm[0], title: '소속' };
+      const requested = [createDto.dynamicForm[0], second];
+      const stored = [second, createDto.dynamicForm[0]].map((field, index) =>
+        toStoredField(field, 100 + index),
+      );
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm(stored));
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await expect(
+        service.update(expoId, {
+          ...createDto,
+          participantType: ParticipationType.STANDARD,
+          dynamicForm: requested,
+        }),
+      ).rejects.toThrow(FormFieldsLockedException);
+    });
+
+    // 문항 id 유지는 저장소의 matchExistingIds가 맡는다(program-form-update.integration-spec.ts).
+    it('문항이 그대로면 신청이 있어도 유저 서비스에 묻지 않고 수정한다', async () => {
+      const stored = createDto.dynamicForm.map((field, index) =>
+        toStoredField(field, 100 + index),
+      );
+      formStore.findByExpoAndTypes.mockResolvedValue(appliedForm(stored));
+      userClient.countRegisteredParticipants.mockResolvedValue(1);
+
+      await service.update(expoId, createDto);
+
+      expect(userClient.countRegisteredParticipants).not.toHaveBeenCalled();
+      expect(formStore.updateWithFields.mock.calls[0][1]).toEqual(
+        createDto.dynamicForm,
+      );
     });
   });
 

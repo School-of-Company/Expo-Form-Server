@@ -74,4 +74,12 @@ export interface UserClient {
   findSurveyAnswerResult(
     eventId: string,
   ): Promise<SurveyAnswerEventResult | null>;
+
+  /**
+   * 박람회에 등록한 일반 참가자 수(Expo-User-Server `GET /internal/expos/{expoId}/participant-stats`의
+   * `registeredParticipantCount`). 없는 박람회는 0이다.
+   *
+   * @throws {ExternalServiceUnavailableException} 유저 서비스에서 응답을 받지 못했거나 응답이 계약과 다를 때
+   */
+  countRegisteredParticipants(expoId: string): Promise<number>;
 }

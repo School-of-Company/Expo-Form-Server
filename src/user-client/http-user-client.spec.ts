@@ -240,4 +240,46 @@ describe('HttpUserClient', () => {
       );
     });
   });
+
+  describe('countRegisteredParticipants', () => {
+    const expoId = '11111111-1111-1111-1111-111111111111';
+
+    it('박람회 id를 경로에 실은 GET에 내부 토큰을 싣고 등록 참가자 수를 돌려준다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, { registeredParticipantCount: 3 }),
+      );
+
+      await expect(client.countRegisteredParticipants(expoId)).resolves.toBe(3);
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(
+        `http://user-server/internal/expos/${expoId}/participant-stats`,
+      );
+      expect(init.method ?? 'GET').toBe('GET');
+      expect(init.headers).toMatchObject({ 'X-Internal-Token': token });
+    });
+
+    it.each([
+      ['404(계약에 없음)', () => jsonResponse(404)],
+      ['5xx', () => jsonResponse(503)],
+      [
+        '계약과 다른 응답',
+        () => jsonResponse(200, { registeredParticipantCount: -1 }),
+      ],
+    ])('%s는 서비스 장애(503)로 던진다', async (_name, response) => {
+      fetchMock.mockImplementation(async () => response());
+
+      await expect(client.countRegisteredParticipants(expoId)).rejects.toThrow(
+        ExternalServiceUnavailableException,
+      );
+    });
+
+    it('연결 실패·타임아웃은 서비스 장애(503)로 던진다', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await expect(client.countRegisteredParticipants(expoId)).rejects.toThrow(
+        ExternalServiceUnavailableException,
+      );
+    });
+  });
 });
