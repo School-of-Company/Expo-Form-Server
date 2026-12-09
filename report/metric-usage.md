@@ -127,4 +127,4 @@ env: ...
 - `perf/measure.sh`는 Bash와 Docker가 있다고 가정합니다. Windows에서는 시험하지 않았습니다.
 - 3장의 위치가 운영에서 실제로 느린지는 측정하지 않았습니다.
 
-<!-- perf-report 동작 확인용 한 줄(PR A, 머지하지 않음) -->
+<!-- perf-report 동작 확인용 한 줄(PR A, 머지하지 않음, 갱신 확인) -->
