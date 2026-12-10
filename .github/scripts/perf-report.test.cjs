@@ -61,7 +61,10 @@ test('상한 초과: 표본이 다른 invariant 와 상한을 넘은 max 가 각
   const status = report.renderStatus({ judgments: [judgment], meta });
   assert.equal(status.state, 'failure');
   assert.match(status.description, /첫 페이지 쿼리 수 조건마다 값이 다름/u);
-  assert.match(status.description, /행당 바이트 상한을 넘었어요 \(상한 175 bytes, 이 PR 180 bytes\)/u);
+  assert.match(
+    status.description,
+    /행당 바이트 상한을 넘었어요 \(상한 175 bytes, 이 PR 180 bytes\)/u,
+  );
 });
 
 test('형식 오류: 표본이 하나인 invariant 와 음수 값은 검증에서 걸린다', () => {
@@ -156,7 +159,10 @@ test('기준선이 없으면 기존·차이를 — 로 두고, base 와 다른 �
     judgments: [judgeFixture('result-pass')],
     meta: { ...meta, baselineExact: false },
   });
-  assert.match(inexact, /기존 값: develop@bbbbbbb에서 잰 값 \(이 PR의 base 커밋에는/u);
+  assert.match(
+    inexact,
+    /기존 값: develop@bbbbbbb에서 잰 값 \(이 PR의 base 커밋에는/u,
+  );
 });
 
 test('악의적 입력: 백틱·멘션·링크·HTML·개행·표 구분자가 본문에서 무력화되고 긴 문자열은 잘린다', () => {
@@ -514,4 +520,136 @@ test('상한 파일에 있는 묶음이 결과에서 통째로 빠지면(이름 
     /상한이 있는 지표 묶음이 결과에 없음: public-answers/u,
   );
   fs.rmSync(dir, { recursive: true });
+});
+
+// 독립 보안 리뷰 M1·M2: PR 쪽 상한 파일을 지우거나 비워서 판정을 끄는 길을 막는다.
+function renderStatus({
+  results = path.join(fixtures, 'result-over'),
+  limitsHead,
+  limitsBase,
+}) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-report-'));
+  const args = [
+    path.join(__dirname, 'perf-report.cjs'),
+    'render',
+    '--results',
+    results,
+    '--meta',
+    JSON.stringify(meta),
+    '--out',
+    out,
+  ];
+  if (limitsHead !== undefined) {
+    args.push('--limits-head', limitsHead);
+  }
+
+  if (limitsBase !== undefined) {
+    args.push('--limits-base', limitsBase);
+  }
+
+  execFileSync(process.execPath, args);
+  const status = JSON.parse(
+    fs.readFileSync(path.join(out, 'status.json'), 'utf8'),
+  );
+  const body = fs.readFileSync(path.join(out, 'comment.md'), 'utf8');
+  fs.rmSync(out, { recursive: true });
+  return { status, body };
+}
+
+function writeLimits(mutate) {
+  const limits = structuredClone(limitsBase);
+  mutate(limits);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-limits-'));
+  const file = path.join(dir, 'limits.json');
+  fs.writeFileSync(file, JSON.stringify(limits));
+  return file;
+}
+
+const baseLimitsFile = path.join(fixtures, 'limits-base.json');
+
+test('M1: PR 쪽 상한에서 묶음을 통째로 지우면(metricSets 비움) 형식 오류다', () => {
+  const head = writeLimits((limits) => {
+    limits.metricSets = {};
+  });
+  const { status, body } = renderStatus({
+    limitsHead: head,
+    limitsBase: baseLimitsFile,
+  });
+  assert.equal(status.state, 'failure');
+  assert.match(body, /PR에서 상한 묶음이 사라짐: public-answers/u);
+});
+
+test('M1: PR 쪽 상한에서 항목 하나를 지우면 형식 오류다', () => {
+  const head = writeLimits((limits) => {
+    delete limits.metricSets['public-answers'].limits['bytes.perRow'];
+  });
+  const { status, body } = renderStatus({
+    limitsHead: head,
+    limitsBase: baseLimitsFile,
+  });
+  assert.equal(status.state, 'failure');
+  assert.match(body, /PR에서 상한이 사라짐: public-answers\/bytes\.perRow/u);
+});
+
+test('M1: PR 쪽 상한에서 params 를 지워도 base 의 측정 조건과 비교한다', () => {
+  const head = writeLimits((limits) => {
+    delete limits.metricSets['public-answers'].params;
+  });
+  const result = {
+    ...read('result-pass/public-answers.json'),
+    params: { n: 1 },
+  };
+  const judgment = report.judge({
+    result,
+    baseline,
+    limitsHead: JSON.parse(fs.readFileSync(head, 'utf8')),
+    limitsBase,
+  });
+  assert.equal(judgment.paramsMismatch, true);
+  assert.equal(judgment.pass, false);
+});
+
+test('M1: metricSet 이름을 바꾸고 PR 쪽 상한을 비워도 base 에 있던 묶음이 결과에 없으면 형식 오류다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-renamed-'));
+  fs.writeFileSync(
+    path.join(dir, 'renamed.json'),
+    JSON.stringify({
+      ...read('result-over/public-answers.json'),
+      metricSet: 'renamed',
+    }),
+  );
+  const head = writeLimits((limits) => {
+    limits.metricSets = {};
+  });
+  const { status } = renderStatus({
+    results: dir,
+    limitsHead: head,
+    limitsBase: baseLimitsFile,
+  });
+  assert.equal(status.state, 'failure');
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('M1: 상한 값을 올리는 것은 PR 쪽 값으로 판정하고 "(변경)" 으로만 드러낸다', () => {
+  const head = writeLimits((limits) => {
+    limits.metricSets['public-answers'].limits['bytes.perRow'].max = 999;
+  });
+  const { status, body } = renderStatus({
+    results: path.join(fixtures, 'result-pass'),
+    limitsHead: head,
+    limitsBase: baseLimitsFile,
+  });
+  assert.equal(status.state, 'success');
+  assert.match(body, /175 bytes → 999 bytes \(변경\)/u);
+});
+
+test('M2: 상한 파일이 PR 과 base 양쪽 모두 없으면 형식 오류다', () => {
+  const missing = path.join(os.tmpdir(), 'perf-limits-missing.json');
+  const { status, body } = renderStatus({
+    results: path.join(fixtures, 'result-pass'),
+    limitsHead: missing,
+    limitsBase: missing,
+  });
+  assert.equal(status.state, 'failure');
+  assert.match(body, /상한 파일이 없음/u);
 });

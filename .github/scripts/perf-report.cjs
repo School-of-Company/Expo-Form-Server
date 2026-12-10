@@ -154,7 +154,9 @@ function judge({ result, baseline, limitsHead, limitsBase }) {
   const headSet = limitsHead?.metricSets?.[set];
   const baseSet = limitsBase?.metricSets?.[set];
   const baselineById = new Map((baseline?.metrics ?? []).map((metric) => [metric.id, metric]));
-  const paramsMismatch = headSet?.params !== undefined && !sameJson(headSet.params, result.params);
+  // PR 쪽 상한에서 params 를 지워 검사를 피하지 못하게, 없으면 base 쪽 조건과 비교한다.
+  const expectedParams = headSet?.params ?? baseSet?.params;
+  const paramsMismatch = expectedParams !== undefined && !sameJson(expectedParams, result.params);
   let limitsChanged = !sameJson(headSet ?? null, baseSet ?? null);
 
   const rows = result.metrics.map((metric) => {
@@ -585,12 +587,34 @@ function render(args) {
     errors.push('PR에서 상한 파일이 사라짐');
   }
 
+  // 상한 파일이 양쪽 다 없으면 아무것도 판정하지 않고 통과하므로 형식 오류로 본다.
+  if (limitsHead === null && limitsBase === null) {
+    errors.push('상한 파일이 없음');
+  }
+
   const validBase = limitsBase && validateLimits(limitsBase) ? limitsBase : null;
   const validHead = limitsHead && validateLimits(limitsHead) ? limitsHead : null;
+  // base 에 있던 묶음이나 상한 항목을 PR 쪽에서 지우면 그 판정이 꺼지므로 형식 오류로 본다. 값을 바꾸는 것은
+  // "(변경)" 표시와 경고로 드러내고 PR 쪽 값으로 판정한다.
+  if (validHead && validBase) {
+    for (const [set, baseSet] of Object.entries(validBase.metricSets)) {
+      const headSet = validHead.metricSets[set];
+      if (headSet === undefined) {
+        errors.push(`PR에서 상한 묶음이 사라짐: ${set}`);
+        continue;
+      }
+
+      for (const id of Object.keys(baseSet.limits).filter((key) => headSet.limits[key] === undefined)) {
+        errors.push(`PR에서 상한이 사라짐: ${set}/${id}`);
+      }
+    }
+  }
+
   // 상한이 있는 묶음이 결과에서 통째로 빠지면(예: metricSet 이름 변경) 판정을 피한 것이라 형식 오류로 본다.
-  if (validHead && errors.length === 0 && !measureFailed) {
+  if ((validHead || validBase) && errors.length === 0 && !measureFailed) {
     const present = new Set(results.map((result) => result.metricSet));
-    for (const set of Object.keys(validHead.metricSets).filter((name) => !present.has(name))) {
+    const limited = new Set([...Object.keys(validHead?.metricSets ?? {}), ...Object.keys(validBase?.metricSets ?? {})]);
+    for (const set of [...limited].filter((name) => !present.has(name))) {
       errors.push(`상한이 있는 지표 묶음이 결과에 없음: ${set}`);
     }
   }
