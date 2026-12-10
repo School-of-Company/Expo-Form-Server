@@ -253,35 +253,58 @@ function formatLimit(row) {
   }
 
   const show = (value) => (value === null ? '—' : formatValue(value, row.unit));
-  return row.limit.changed ? `${show(row.limit.base)} → ${show(row.limit.head)} (변경)` : show(row.limit.head);
+  return row.limit.changed ? TEXT.limitChanged(show(row.limit.base), show(row.limit.head)) : show(row.limit.head);
 }
 
-const VERDICT_TEXT = {
+/** 사람이 읽는 문구. 판정과 상관없이 말만 바꿀 때는 여기만 고친다. 함수 인자는 이미 무력화·서식된 값이다. */
+const TEXT = {
+  columns: {
+    item: '항목',
+    baseline: (branch) => `기존 (${branch})`,
+    thisPr: '해당 PR',
+    impact: '차이',
+    limit: '상한',
+    verdict: '통과 여부',
+  },
+  intro: '이 PR 때문에 API를 한 번 부를 때 나가는 쿼리나 응답 크기가 늘었는지 확인했어요.',
+  baselineFrom: (ref, exact) => `기존 값: ${ref}에서 잰 값${exact ? '' : ' (이 PR의 base 커밋에는 측정 결과가 없어 가장 가까운 커밋 값을 씀)'}`,
   pass: '✅',
-  none: '— (상한 없음)',
-};
-const REASON_TEXT = {
-  'samples-differ': '❌ 조건에 따라 달라짐',
-  'over-limit': '❌ 상한 초과',
+  noLimit: '— (상한 없음)',
+  overLimit: (limit, value) => `❌ 상한을 넘었어요. (상한 ${limit}, 이 PR ${value})`,
+  samplesDiffer: '❌ 조건에 따라 값이 달라졌어요. 늘 같아야 하는 항목이에요.',
+  newMetric: ' (새 항목)',
+  missingMetric: '(사라진 항목)',
+  missingLimited: '❌ 상한이 있는 항목이 결과에서 빠졌어요.',
+  limitChanged: (before, after) => `${before} → ${after} (변경)`,
+  limitsFileChanged: '> ⚠️ 이 PR은 상한 파일(perf/limits.json)을 바꿉니다. "(변경)" 칸을 확인하세요.',
+  unstable: '> ❌ 같은 실행 안에서 두 번 잰 값이 달라졌어요. 값을 믿을 수 없어요.',
+  paramsMismatch: '> ❌ 측정 조건이 상한 파일에 적힌 조건과 달라요. 같은 상한으로 비교할 수 없어요.',
+  rowsOmitted: (count) => `외 ${count}개 행 생략`,
+  statusPass: (passed, unjudged) => `✅ 항목 ${passed}개 통과${unjudged > 0 ? `, 판정 안 함 ${unjudged}개` : ''}`,
+  statusOverLimit: (label, limit, value) => `${label} 상한을 넘었어요 (상한 ${limit}, 이 PR ${value})`,
+  statusSamplesDiffer: (label) => `${label} 조건마다 값이 다름`,
 };
 
 function renderTable(judgment, meta, maxRows = Infinity) {
-  const baselineHead = meta.baselineSha
-    ? `Baseline(develop@${meta.baselineSha.slice(0, 7)}${meta.baselineExact ? '' : ', base와 다름'})`
-    : 'Baseline';
+  const columns = TEXT.columns;
   const lines = [
     `### ${escapeCell(judgment.metricSet, 64)}: ${escapeCell(judgment.title, 200)} ${judgment.pass ? '✅' : '❌'}`,
     '',
   ];
   if (!judgment.stable) {
-    lines.push('> ❌ 같은 실행 안에서 두 번 잰 값이 달라졌습니다(stable=false). 값을 믿을 수 없습니다.', '');
+    lines.push(TEXT.unstable, '');
   }
 
   if (judgment.paramsMismatch) {
-    lines.push('> ❌ 형식 오류: 측정 조건(params)이 상한 파일의 조건과 다릅니다. 같은 상한으로 비교할 수 없습니다.', '');
+    lines.push(TEXT.paramsMismatch, '');
   }
 
-  lines.push(`| 지표 | ${baselineHead} | This PR | Impact | 상한 | 통과 여부 |`, '|---|---|---|---|---|---|');
+  lines.push(
+    TEXT.intro,
+    '',
+    `| ${columns.item} | ${columns.baseline('develop')} | ${columns.thisPr} | ${columns.impact} | ${columns.limit} | ${columns.verdict} |`,
+    '|---|---|---|---|---|---|',
+  );
   // 실패한 행을 먼저 남기고, 넘친 행은 개수만 적는다.
   const ordered = judgment.rows.toSorted((a, b) => Number(b.verdict === 'fail') - Number(a.verdict === 'fail'));
   const shown = ordered.slice(0, maxRows);
@@ -289,26 +312,32 @@ function renderTable(judgment, meta, maxRows = Infinity) {
     const label = row.sampleLabels.length > 0
       ? `${escapeCell(row.label)} (${row.sampleLabels.map((text) => escapeCell(text, 40)).join(' / ')})`
       : escapeCell(row.label);
-    const name = `${label} <sub>${escapeCell(row.id, 100)}</sub>${row.tag === 'new' ? ' (새 지표)' : ''}`;
-    const verdict = row.verdict === 'fail' ? REASON_TEXT[row.reason] : VERDICT_TEXT[row.verdict];
+    const name = `${label} <sub>${escapeCell(row.id, 100)}</sub>${row.tag === 'new' ? TEXT.newMetric : ''}`;
+    const verdict = row.verdict === 'fail'
+      ? (row.reason === 'over-limit' ? TEXT.overLimit(formatValue(row.limit.head, row.unit), formatValue(row.thisPr.value, row.unit)) : TEXT.samplesDiffer)
+      : (row.verdict === 'pass' ? TEXT.pass : TEXT.noLimit);
     lines.push(
       `| ${name} | ${row.baseline ? formatNumbers(row.baseline.samples, row.unit) : '—'} | ${formatNumbers(row.thisPr.samples, row.unit)} | ${formatImpact(row)} | ${formatLimit(row)} | ${verdict} |`,
     );
   }
 
   if (shown.length < judgment.rows.length) {
-    lines.push(`| 외 ${judgment.rows.length - shown.length}개 행 생략 | | | | | |`);
+    lines.push(`| ${TEXT.rowsOmitted(judgment.rows.length - shown.length)} | | | | | |`);
   }
 
   for (const id of judgment.missing) {
     const failed = judgment.missingLimited.includes(id);
-    lines.push(`| — <sub>${escapeCell(id, 100)}</sub> (사라진 지표) | — | — | — | — | ${failed ? '❌ 상한이 있는 지표가 사라짐' : '—'} |`);
+    lines.push(`| — <sub>${escapeCell(id, 100)}</sub> ${TEXT.missingMetric} | — | — | — | — | ${failed ? TEXT.missingLimited : '—'} |`);
   }
 
   const params = Object.entries(judgment.params)
     .map(([key, value]) => `${escapeCell(key, 40)}=${escapeCell(value, 40)}`)
     .join(', ');
   const details = judgment.detailsChanged === null ? '기준선 없음' : (judgment.detailsChanged ? '기준선과 다름' : '기준선과 같음');
+  if (meta.baselineSha) {
+    lines.push('', `<sub>${TEXT.baselineFrom(`develop@${meta.baselineSha.slice(0, 7)}`, meta.baselineExact)}</sub>`);
+  }
+
   lines.push('', `details: ${details} · stable: ${judgment.stable ? '예' : '아니오'} · params: ${params}`);
   return lines.join('\n');
 }
@@ -337,7 +366,7 @@ function renderComment(input) {
 function renderCommentWith({ judgments, meta, formatErrors = [], measureFailed = false }, maxRows) {
   const lines = [MARKER, metaLine(meta), ''];
   if (judgments.some((judgment) => judgment.limitsChanged)) {
-    lines.push('> ⚠️ 이 PR은 상한 파일(perf/limits.json)을 바꿉니다. "(변경)" 칸을 확인하세요.', '');
+    lines.push(TEXT.limitsFileChanged, '');
   }
 
   if (measureFailed) {
@@ -398,7 +427,10 @@ function renderStatus({ judgments, meta, formatErrors = [], measureFailed = fals
     }
 
     for (const row of judgment.rows.filter((candidate) => candidate.verdict === 'fail')) {
-      items.push(row.reason === 'samples-differ' ? `${row.id} 표본 다름` : `${row.id} ${row.thisPr.value}>${row.limit.head}`);
+      const label = truncateChars(row.label, 40);
+      items.push(row.reason === 'samples-differ'
+        ? TEXT.statusSamplesDiffer(label)
+        : TEXT.statusOverLimit(label, formatValue(row.limit.head, row.unit), formatValue(row.thisPr.value, row.unit)));
     }
 
     if (items.length > 0) {
@@ -411,7 +443,7 @@ function renderStatus({ judgments, meta, formatErrors = [], measureFailed = fals
   const passed = rows.filter((row) => row.verdict === 'pass').length;
   const unjudged = rows.length - passed;
   const head = state === 'success'
-    ? `✅ 지표 ${passed}개 통과${unjudged > 0 ? `, 판정 안 함 ${unjudged}개` : ''}`
+    ? TEXT.statusPass(passed, unjudged)
     : `❌ ${failures.join('; ')}`;
   const room = STATUS_MAX_CHARS - Array.from(suffix).length;
   return { state, description: `${truncateChars(head, room)}${suffix}` };
