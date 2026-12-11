@@ -145,7 +145,7 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
       const claimed = publishedInBatch + batchFailures.length;
       // 영구 실패는 claim이 남아 바로 다시 잡히지 않으므로, 적체를 이어서 비우는 것을 막지 않는다.
       if (
-        batchFailures.some((failure) => !isPermanentFailure(failure)) ||
+        batchFailures.some(({ error }) => !isPermanentFailure(error)) ||
         claimed < batchSize ||
         Date.now() >= deadline
       ) {
@@ -178,8 +178,7 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
         ],
       });
     } catch (error) {
-      const { retriable } = error as { retriable?: boolean };
-      if (retriable !== false || batch.length === 1) {
+      if (!isPermanentFailure(error) || batch.length === 1) {
         return {
           published: [],
           failures: batch.map((submission) => ({ submission, error })),
