@@ -61,11 +61,20 @@ describe('SurveyDrawResultRelayService', () => {
       relayUnpublished: vi.fn(storeRunning([result('a', 30)])),
     };
     dicoshot = { sendCustom: vi.fn().mockResolvedValue(true) };
-    configValues = new Map();
+    configValues = new Map<string, unknown>([
+      ['KAFKA_SMS_REQUESTED_TOPIC', 'notification.sms.requested'],
+    ]);
     const config = {
       get: vi.fn((key: string, fallback: unknown) =>
         configValues.has(key) ? configValues.get(key) : fallback,
       ),
+      getOrThrow: vi.fn((key: string) => {
+        if (!configValues.has(key)) {
+          throw new Error(`missing ${key}`);
+        }
+
+        return configValues.get(key);
+      }),
     };
     build = () =>
       new SurveyDrawResultRelayService(
@@ -142,6 +151,12 @@ describe('SurveyDrawResultRelayService', () => {
     expect(build).toThrow(
       'SURVEY_DRAW_RESULT_MAX_RETRY_COUNT must be a positive integer.',
     );
+  });
+
+  it('문자 요청 토픽 설정이 없으면 서비스를 만들 때 거부한다', () => {
+    configValues.delete('KAFKA_SMS_REQUESTED_TOPIC');
+
+    expect(build).toThrow('missing KAFKA_SMS_REQUESTED_TOPIC');
   });
 
   describe('재시도 상한', () => {

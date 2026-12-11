@@ -142,9 +142,8 @@ export class FormService {
    * 식별한다. 이 조합이 곧 폼을 유일하게 식별하는 키이므로, 이 요청으로 참여자군·신청방식
    * 자체를 바꿀 수는 없다 — 바디의 값이 실제 소유 폼과 다르면 그 폼을 찾지 못해 404가 난다.
    *
-   * 필드는 개별로 수정/추가/삭제하는 게 아니라 **전부 지우고 새로 만든다**(v1과 동일).
-   * 그래서 기존 필드의 id는 보존되지 않는다 — 이미 제출된 응답이 옛 필드를 가리키고 있다면
-   * 연결이 끊긴다. 스펙 버저닝으로 이 문제를 해결하는 건 별도 과제로 남아 있다.
+   * 필드 목록은 요청으로 통째로 바꾼다. 제목·입력 종류·의미 종류가 같은 기존 필드는 id를 유지하고,
+   * 나머지는 새 id를 받는다(`FormStore.replaceFields`, `matchExistingIds`).
    *
    * `occupationOpenAt`을 생략하면 기존 값을 유지하고, null이면 해제한다.
    *
@@ -193,12 +192,10 @@ export class FormService {
       throw new FormFieldsLockedException();
     }
 
-    const fields = dynamicForm;
-
     // 폼을 읽은 뒤 그 폼이 삭제됐다면 아무것도 바꾸지 않고 NOT_FOUND가 온다.
     const result = await this.formStore.updateWithFields(
       form,
-      fields,
+      dynamicForm,
       keepOccupationOpenAt,
     );
     if (result === 'NOT_FOUND') {
@@ -210,7 +207,7 @@ export class FormService {
     }
 
     this.logger.log(
-      `폼 수정 완료: formId=${form.id}, 필드 ${fields.length}개로 교체`,
+      `폼 수정 완료: formId=${form.id}, 필드 ${dynamicForm.length}개로 교체`,
     );
   }
 
@@ -342,7 +339,7 @@ export class FormService {
 
   /**
    * 프로그램용 폼 메타데이터를 갱신하고 입력 필드를 통째로 교체한다. `expectedVersion`이 현재 버전과 같아야
-   * 하며, 성공하면 버전이 1 오른다. 필드 id는 보존되지 않는다(등록용과 같다).
+   * 하며, 성공하면 버전이 1 오른다. 같은 필드는 등록용처럼 id를 유지한다(`matchExistingIds`).
    *
    * 적용 기간(`startDate`~`endDate`)을 줄이는 수정은 거절한다. 회차 모집 기간이 폼 기간 안에 있어야 하는데 어느
    * 회차가 이 폼을 쓰는지는 박람회 서비스가 안다. 그 확인과 변경 예약이 연결되기 전에는 늘리거나 그대로 두는
@@ -380,8 +377,6 @@ export class FormService {
       participationType: participantType,
     } satisfies Partial<FormFields>);
 
-    const fields = dynamicForm;
-
     // 예약 응답이 타임아웃이어도 박람회 서비스에는 예약이 남았을 수 있어서, 예약 실패도 해제한다(미등록 키 해제는 204).
     const changeId = randomUUID();
     let result: Awaited<ReturnType<FormStore['updateProgramWithFields']>>;
@@ -392,7 +387,7 @@ export class FormService {
           return this.formStore.updateProgramWithFields(
             form,
             expectedVersion,
-            fields,
+            dynamicForm,
           );
         },
         () => new ProgramFormTitleDuplicatedException(),
@@ -414,7 +409,7 @@ export class FormService {
     }
 
     this.logger.log(
-      `프로그램용 폼 수정 완료: formId=${formId}, version=${result.version}, 필드 ${fields.length}개로 교체`,
+      `프로그램용 폼 수정 완료: formId=${formId}, version=${result.version}, 필드 ${dynamicForm.length}개로 교체`,
     );
 
     return { id: formId, version: result.version };
