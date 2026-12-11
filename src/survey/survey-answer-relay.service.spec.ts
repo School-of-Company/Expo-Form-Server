@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { Logger } from '@nestjs/common';
+import { CompressionTypes } from 'kafkajs';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { DynamicFormFieldType } from '../common/enums/dynamic-form-field-type.enum.js';
 import { ParticipationType } from '../common/enums/participation-type.enum.js';
@@ -126,6 +127,7 @@ describe('SurveyAnswerRelayService', () => {
     await service.relay();
 
     expect(producer.sendBatch).toHaveBeenCalledWith({
+      compression: CompressionTypes.GZIP,
       topicMessages: [
         {
           topic: 'survey.answer.submit',
@@ -197,6 +199,9 @@ describe('SurveyAnswerRelayService', () => {
       await service.relay();
 
       expect(producer.send).toHaveBeenCalledTimes(2);
+      expect(producer.send).toHaveBeenCalledWith(
+        expect.objectContaining({ compression: CompressionTypes.GZIP }),
+      );
       expect(store.recordEventVersion).toHaveBeenCalledTimes(1);
       expect(store.recordEventVersion).toHaveBeenCalledWith('submission-2', 1);
     });

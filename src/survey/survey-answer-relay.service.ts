@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
-import { Kafka, Producer } from 'kafkajs';
+import { CompressionTypes, Kafka, Producer } from 'kafkajs';
 import { KAFKA_CLIENT } from '../kafka/kafka.constants.js';
 import { runRelay } from './relay-run.js';
 import { SurveyAnswerSubmissionEntity } from './entities/survey-answer-submission.entity.js';
@@ -173,6 +173,8 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
 
     try {
       await this.producer.sendBatch({
+        // 문항 스냅샷(v2)이 건마다 반복돼 압축이 잘 된다(#249).
+        compression: CompressionTypes.GZIP,
         topicMessages: [
           { topic, messages: prepared.map(({ message }) => message) },
         ],
@@ -210,7 +212,11 @@ export class SurveyAnswerRelayService implements OnModuleInit, OnModuleDestroy {
     for (const { submission, version, message } of prepared) {
       try {
         // eslint-disable-next-line no-await-in-loop
-        await this.producer.send({ topic, messages: [message] });
+        await this.producer.send({
+          topic,
+          compression: CompressionTypes.GZIP,
+          messages: [message],
+        });
         result.published.push({ submission, version });
       } catch (error) {
         result.failures.push({ submission, error });
