@@ -27,7 +27,7 @@ export type AnswerRelayFailure = {
  * 이런 건을 claim 전으로 되돌리면 재시도 횟수가 늘지 않아 상한·소진 알림에 잡히지 않고, 가장 오래된 건이라 매 주기 맨
  * 앞에 다시 잡혀 적체 비우기를 멈추게 한다.
  */
-export function isPermanentFailure({ error }: AnswerRelayFailure): boolean {
+export function isPermanentFailure(error: unknown): boolean {
   return (error as { retriable?: boolean } | undefined)?.retriable === false;
 }
 
@@ -170,7 +170,7 @@ export class SurveyAnswerSubmissionStore {
       // eslint-disable-next-line no-await-in-loop
       await this.releaseClaims(
         result.failures
-          .filter((failure) => !isPermanentFailure(failure))
+          .filter(({ error }) => !isPermanentFailure(error))
           .map(({ submission }) => submission),
       );
     }

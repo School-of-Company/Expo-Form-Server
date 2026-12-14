@@ -32,18 +32,21 @@ export class SurveyDrawResultRelayService
   private readonly logger = new Logger(SurveyDrawResultRelayService.name);
   private readonly producer: Producer;
   private readonly maxRetryCount: number;
+  private readonly topic: string;
   /** 같은 인스턴스에서 실행이 겹치지 않게 하는 표시. {@link runRelay}가 쓴다. */
   private readonly guard = { running: false };
 
   constructor(
     @Inject(KAFKA_CLIENT) kafka: Kafka,
-    private readonly config: ConfigService,
+    config: ConfigService,
     private readonly store: SurveyDrawResultStore,
     private readonly dicoshot: DicoshotService,
   ) {
     this.producer = kafka.producer();
     // 잘못된 값이면 기동 때 거부한다. 주기마다 읽으면 앱은 뜨고 당첨 문자만 조용히 멈춘다.
     this.maxRetryCount = resolveDrawMaxRetryCount((key) => config.get(key));
+    // 토픽이 없으면 기동을 거부한다. 기본 이름으로 보내면 아무도 읽지 않는 토픽에 문자가 쌓일 수 있다.
+    this.topic = config.getOrThrow<string>('KAFKA_SMS_REQUESTED_TOPIC');
   }
 
   async onModuleInit(): Promise<void> {
@@ -113,13 +116,8 @@ export class SurveyDrawResultRelayService
 
   /** 한 건을 발행한다. `result.survey`는 store가 함께 읽어 둔다. 실패는 호출한 store가 실패 횟수로 기록하므로 여기서 삼키지 않는다. */
   private async publishOne(result: SurveyDrawResultEntity): Promise<void> {
-    const topic = this.config.get<string>(
-      'KAFKA_SMS_REQUESTED_TOPIC',
-      'notification.sms.requested',
-    );
-
     await this.producer.send({
-      topic,
+      topic: this.topic,
       messages: [
         {
           key: result.surveyId,
