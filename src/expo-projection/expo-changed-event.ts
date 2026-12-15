@@ -21,12 +21,16 @@ const changedSchema = envelopeSchema.extend({
   expo: z.looseObject({
     startedDay: z.string().regex(DAY_PATTERN),
     finishedDay: z.string().regex(DAY_PATTERN),
-    // 기능 설정(Expo-Expo-Server#287). 없는 이벤트는 기능 설정을 모르는 것이라 null로 두고 동기 조회로 넘긴다.
-    features: z
-      .array(z.looseObject({ key: z.string(), effectiveEnabled: z.boolean() }))
-      .optional(),
+    // 기능 설정은 따로 검증한다(featuresSchema). 항목 하나가 틀려도 기간은 반영해야 한다.
+    features: z.unknown().optional(),
+    deleting: z.boolean().optional(),
   }),
 });
+
+/** 기능 설정(Expo-Expo-Server#287). 없거나 모양이 다르면 기능 설정을 모르는 것이라 null로 두고 동기 조회로 넘긴다. */
+const featuresSchema = z.array(
+  z.looseObject({ key: z.string(), effectiveEnabled: z.boolean() }),
+);
 
 const expoChangedEventSchema = z.discriminatedUnion('deleted', [
   tombstoneSchema,
@@ -74,15 +78,20 @@ export function parseExpoChangedEvent(
     return { eventId, version, expoId, deleted: true };
   }
 
-  const { startedDay, finishedDay, features } = parsed.data.expo;
+  const { startedDay, finishedDay, deleting } = parsed.data.expo;
+  const features = featuresSchema.safeParse(parsed.data.expo.features);
   return {
     eventId,
     version,
     expoId,
     deleted: false,
     period: { startedDay, finishedDay },
-    features: features
-      ? Object.fromEntries(features.map((f) => [f.key, f.effectiveEnabled]))
-      : null,
+    // 삭제 중인 박람회는 프로젝션 값을 쓰지 않고 박람회 서비스로 조회하게 한다.
+    features:
+      !deleting && features.success
+        ? Object.fromEntries(
+            features.data.map((f) => [f.key, f.effectiveEnabled]),
+          )
+        : null,
   };
 }

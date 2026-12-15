@@ -93,15 +93,9 @@ describe('ProjectedExpoClient', () => {
     expect(delegate.findFeatures).not.toHaveBeenCalled();
   });
 
-  it('tombstone을 받은 박람회의 기능 설정은 없음(null)이다', async () => {
-    store.find.mockResolvedValue({ state: 'deleted' });
-
-    await expect(client.findFeatures(expoId)).resolves.toBeNull();
-    expect(delegate.findFeatures).not.toHaveBeenCalled();
-  });
-
   it.each([
     ['행이 없을 때', { state: 'miss' }],
+    ['tombstone일 때', { state: 'deleted' }],
     ['기능 설정이 없을 때', { state: 'present', period, features: null }],
     [
       '필요한 키가 빠졌을 때',

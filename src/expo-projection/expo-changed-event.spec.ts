@@ -56,6 +56,41 @@ describe('parseExpoChangedEvent', () => {
     expect(parseExpoChangedEvent(value)).toMatchObject({ features: null });
   });
 
+  it('기능 설정 항목이 틀리면 기간은 읽고 features만 null로 둔다', () => {
+    const value = JSON.stringify({
+      ...envelope,
+      deleted: false,
+      expo: {
+        startedDay: '2030-01-01',
+        finishedDay: '2030-01-02',
+        features: [{ key: 'SURVEY', effectiveEnabled: 'yes' }],
+      },
+    });
+
+    expect(parseExpoChangedEvent(value)).toMatchObject({
+      period: { startedDay: '2030-01-01', finishedDay: '2030-01-02' },
+      features: null,
+    });
+  });
+
+  it('삭제 중인 박람회는 features를 null로 읽어 동기 조회로 넘긴다', () => {
+    const value = JSON.stringify({
+      ...envelope,
+      deleted: false,
+      expo: {
+        startedDay: '2030-01-01',
+        finishedDay: '2030-01-02',
+        deleting: true,
+        features: [
+          { key: 'SURVEY', effectiveEnabled: true },
+          { key: 'SURVEY_LOTTERY', effectiveEnabled: true },
+        ],
+      },
+    });
+
+    expect(parseExpoChangedEvent(value)).toMatchObject({ features: null });
+  });
+
   it('tombstone은 상태 없이 삭제 이벤트로 읽는다', () => {
     expect(
       parseExpoChangedEvent(JSON.stringify({ ...envelope, deleted: true })),
