@@ -26,6 +26,8 @@ describe('SurveyDrawResultRelayService', () => {
   let store: { relayUnpublished: Mock };
   let dicoshot: { sendCustom: Mock };
   let configValues: Map<string, unknown>;
+  /** 설정은 생성할 때 한 번 읽으므로, 설정을 바꾼 테스트는 서비스를 다시 만든다. */
+  let build: () => SurveyDrawResultRelayService;
   let service: SurveyDrawResultRelayService;
 
   /** store가 하는 일(잠그고 건마다 publish를 부른다)만 흉내 낸다. 실제 잠금은 integration 테스트가 본다. */
@@ -59,18 +61,29 @@ describe('SurveyDrawResultRelayService', () => {
       relayUnpublished: vi.fn(storeRunning([result('a', 30)])),
     };
     dicoshot = { sendCustom: vi.fn().mockResolvedValue(true) };
-    configValues = new Map();
+    configValues = new Map<string, unknown>([
+      ['KAFKA_SMS_REQUESTED_TOPIC', 'notification.sms.requested'],
+    ]);
     const config = {
       get: vi.fn((key: string, fallback: unknown) =>
         configValues.has(key) ? configValues.get(key) : fallback,
       ),
+      getOrThrow: vi.fn((key: string) => {
+        if (!configValues.has(key)) {
+          throw new Error(`missing ${key}`);
+        }
+
+        return configValues.get(key);
+      }),
     };
-    service = new SurveyDrawResultRelayService(
-      { producer: () => producer } as unknown as Kafka,
-      config as unknown as ConfigService,
-      store as unknown as SurveyDrawResultStore,
-      dicoshot as unknown as DicoshotService,
-    );
+    build = () =>
+      new SurveyDrawResultRelayService(
+        { producer: () => producer } as unknown as Kafka,
+        config as unknown as ConfigService,
+        store as unknown as SurveyDrawResultStore,
+        dicoshot as unknown as DicoshotService,
+      );
+    service = build();
   });
 
   it('당첨 결과를 알림 서비스 계약대로 발행한다', async () => {
@@ -124,12 +137,26 @@ describe('SurveyDrawResultRelayService', () => {
     );
 
     configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 3);
-    await service.relay();
+    await build().relay();
     expect(store.relayUnpublished).toHaveBeenLastCalledWith(
       100,
       3,
       expect.any(Function),
     );
+  });
+
+  it('재시도 상한 설정이 잘못되면 실행 중이 아니라 서비스를 만들 때 거부한다', () => {
+    configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 'abc');
+
+    expect(build).toThrow(
+      'SURVEY_DRAW_RESULT_MAX_RETRY_COUNT must be a positive integer.',
+    );
+  });
+
+  it('문자 요청 토픽 설정이 없으면 서비스를 만들 때 거부한다', () => {
+    configValues.delete('KAFKA_SMS_REQUESTED_TOPIC');
+
+    expect(build).toThrow('missing KAFKA_SMS_REQUESTED_TOPIC');
   });
 
   describe('재시도 상한', () => {
@@ -141,6 +168,7 @@ describe('SurveyDrawResultRelayService', () => {
 
     it('상한 전의 실패는 알리지 않는다', async () => {
       configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 3);
+      service = build();
       store.relayUnpublished.mockResolvedValue([failure(2)]);
 
       await service.relay();
@@ -150,6 +178,7 @@ describe('SurveyDrawResultRelayService', () => {
 
     it('상한에 닿은 실패는 사람이 볼 수 있게 알리고, 전화번호는 싣지 않는다', async () => {
       configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 3);
+      service = build();
       store.relayUnpublished.mockResolvedValue([failure(3)]);
 
       await service.relay();
@@ -162,6 +191,7 @@ describe('SurveyDrawResultRelayService', () => {
 
     it('알림 전송이 실패해도 릴레이는 던지지 않는다', async () => {
       configValues.set('SURVEY_DRAW_RESULT_MAX_RETRY_COUNT', 1);
+      service = build();
       store.relayUnpublished.mockResolvedValue([failure(1)]);
       dicoshot.sendCustom.mockRejectedValue(new Error('discord down'));
 

@@ -23,6 +23,10 @@ import { SurveyEntity } from './survey.entity.js';
  */
 // 리포트용 커서 페이지가 `survey_id`로 거르고 `(created_at, id)` 순서로 읽는 인덱스(#248). FK 컬럼 인덱스도 겸한다.
 @Index('IX_survey_public_answer_cursor', ['surveyId', 'createdAt', 'id'])
+// 설문 응답 수 집계용 부분 인덱스(`SurveyStore.countAnswers`). 집계 조건과 같아 인덱스만 읽고 센다.
+@Index('IX_survey_public_answer_uncounted', ['surveyId'], {
+  where: `"counted_in_total" = false`,
+})
 @Entity('survey_public_answer')
 export class SurveyPublicAnswerEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -42,6 +46,13 @@ export class SurveyPublicAnswerEntity {
   /** 응답자가 고른 직업. 익명 응답을 직업별(초등학생·교사 등)로 나눠 보려고 문항이 아닌 컬럼으로 둔다. */
   @Column({ type: 'enum', enum: Occupation })
   occupation: Occupation;
+
+  /**
+   * 이 응답이 설문의 `totalAnswers`에 이미 더해져 있는지. 예전 버전은 응답할 때 `totalAnswers`를 늘렸고, 지금은 늘리지 않고
+   * 이 값이 false인 행을 따로 센다(#137). 기본값이 true라 배포 중 예전 버전이 넣는 행도 예전 방식대로 맞는다.
+   */
+  @Column({ type: 'boolean', default: true })
+  countedInTotal: boolean;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

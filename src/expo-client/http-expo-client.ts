@@ -60,46 +60,27 @@ export class HttpExpoClient implements ExpoClient {
    * 503으로 바꿔 던진다 — 장애를 "없음"으로 돌려보내면 있는 박람회에 폼을 못 만든다.
    */
   async exists(expoId: string): Promise<boolean> {
-    const url = `${this.options.baseUrl}/internal/expo/${encodeURIComponent(expoId)}`;
-
-    try {
-      const result = await fetchJson(url, expoResponseSchema, {
-        headers: { [INTERNAL_TOKEN_HEADER]: this.options.internalToken },
-        observe: { service: 'expo', operation: 'exists' },
-      });
-
-      return result !== null;
-    } catch (error) {
-      logDownstreamFailure(
-        this.logger,
-        `박람회 서비스 존재 확인 실패: ${url}`,
-        error,
-      );
-      throw new ExternalServiceUnavailableException();
-    }
+    return (
+      (await this.getExpo(
+        expoId,
+        expoResponseSchema,
+        'exists',
+        '존재 확인',
+      )) !== null
+    );
   }
 
   /** 박람회가 없으면(404) null이고, 그 밖의 실패는 "없음"이 아니라 장애이므로 503으로 바꿔 던진다. */
   async findPeriod(expoId: string): Promise<ExpoPeriod | null> {
-    const url = `${this.options.baseUrl}/internal/expo/${encodeURIComponent(expoId)}`;
-
-    try {
-      const result = await fetchJson(url, expoPeriodResponseSchema, {
-        headers: { [INTERNAL_TOKEN_HEADER]: this.options.internalToken },
-        observe: { service: 'expo', operation: 'find_period' },
-      });
-
-      return result === null
-        ? null
-        : { startedDay: result.startedDay, finishedDay: result.finishedDay };
-    } catch (error) {
-      logDownstreamFailure(
-        this.logger,
-        `박람회 서비스 기간 조회 실패: ${url}`,
-        error,
-      );
-      throw new ExternalServiceUnavailableException();
-    }
+    const result = await this.getExpo(
+      expoId,
+      expoPeriodResponseSchema,
+      'find_period',
+      '기간 조회',
+    );
+    return result === null
+      ? null
+      : { startedDay: result.startedDay, finishedDay: result.finishedDay };
   }
 
   /**
@@ -107,23 +88,13 @@ export class HttpExpoClient implements ExpoClient {
    * 던진다 — 모르는 설정을 ON으로 보면 꺼진 기능에 응답이 쌓이고, OFF로 보면 켜진 기능을 막는다.
    */
   async findFeatures(expoId: string): Promise<ExpoFeatures | null> {
-    const url = `${this.options.baseUrl}/internal/expo/${encodeURIComponent(expoId)}`;
-
-    let result: z.infer<typeof expoFeaturesResponseSchema> | null;
-    try {
-      result = await fetchJson(url, expoFeaturesResponseSchema, {
-        headers: { [INTERNAL_TOKEN_HEADER]: this.options.internalToken },
-        observe: { service: 'expo', operation: 'find_features' },
-      });
-    } catch (error) {
-      logDownstreamFailure(
-        this.logger,
-        `박람회 서비스 기능 설정 조회 실패: ${url}`,
-        error,
-      );
-      throw new ExternalServiceUnavailableException();
-    }
-
+    const url = this.expoUrl(expoId);
+    const result = await this.getExpo(
+      expoId,
+      expoFeaturesResponseSchema,
+      'find_features',
+      '기능 설정 조회',
+    );
     if (result === null) {
       return null;
     }
@@ -141,6 +112,33 @@ export class HttpExpoClient implements ExpoClient {
     }
 
     return { survey, surveyLottery };
+  }
+
+  private expoUrl(expoId: string): string {
+    return `${this.options.baseUrl}/internal/expo/${encodeURIComponent(expoId)}`;
+  }
+
+  /** `GET /internal/expo/{id}`. 404면 null이고, 그 밖의 실패는 로그를 남기고 503으로 바꿔 던진다. */
+  private async getExpo<T>(
+    expoId: string,
+    schema: z.ZodType<T>,
+    operation: string,
+    label: string,
+  ): Promise<T | null> {
+    const url = this.expoUrl(expoId);
+    try {
+      return await fetchJson(url, schema, {
+        headers: { [INTERNAL_TOKEN_HEADER]: this.options.internalToken },
+        observe: { service: 'expo', operation },
+      });
+    } catch (error) {
+      logDownstreamFailure(
+        this.logger,
+        `박람회 서비스 ${label} 실패: ${url}`,
+        error,
+      );
+      throw new ExternalServiceUnavailableException();
+    }
   }
 
   /**

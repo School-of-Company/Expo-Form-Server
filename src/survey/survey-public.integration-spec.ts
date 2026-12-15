@@ -5,20 +5,14 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-} from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ExpoClient } from '../expo-client/expo-client.interface.js';
 import { Occupation } from '../common/enums/occupation.enum.js';
 import { ParticipationType } from '../common/enums/participation-type.enum.js';
 import { namingStrategy } from '../database/database.config.js';
 import { DeletedExpoStore } from '../deleted-expo/deleted-expo.store.js';
 import { publicSurveyAnswerResponseSchema } from './dto/public-survey-answer.response.dto.js';
+import { SurveyAnswerSubmissionEntity } from './entities/survey-answer-submission.entity.js';
 import { SurveyDrawResultEntity } from './entities/survey-draw-result.entity.js';
 import { SurveyGiftClaimEntity } from './entities/survey-gift-claim.entity.js';
 import { SurveyGiftPinEntity } from './entities/survey-gift-pin.entity.js';
@@ -44,6 +38,7 @@ describe.skipIf(adminUrl === undefined)(
     const dbName = `public_draw_${randomUUID().replaceAll('-', '')}`;
     let admin: DataSource;
     let dataSource: DataSource;
+    let surveyStore: SurveyStore;
     let app: INestApplication<Server>;
 
     beforeAll(async () => {
@@ -67,11 +62,13 @@ describe.skipIf(adminUrl === undefined)(
           SurveyLotteryParticipantEntity,
           SurveyGiftPinEntity,
           SurveyGiftClaimEntity,
+          // 응답 수 집계(`countAnswers`)가 접수 기록도 함께 센다.
+          SurveyAnswerSubmissionEntity,
         ],
         synchronize: true,
       });
       await dataSource.initialize();
-      const surveyStore = new SurveyStore(
+      surveyStore = new SurveyStore(
         dataSource.getRepository(SurveyEntity),
         dataSource,
         new DeletedExpoStore(),
@@ -157,7 +154,9 @@ describe.skipIf(adminUrl === undefined)(
         await dataSource.getRepository(SurveyEntity).findOneByOrFail({
           id: survey.id,
         }),
-      ).toMatchObject({ lotterySequence: 1, totalAnswers: 3 });
+      ).toMatchObject({ lotterySequence: 1 });
+      // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+      expect(await surveyStore.countAnswers(survey.id)).toBe(3);
       expect(
         await dataSource.getRepository(SurveyLotteryParticipantEntity).countBy({
           surveyId: survey.id,
@@ -211,7 +210,9 @@ describe.skipIf(adminUrl === undefined)(
         await dataSource.getRepository(SurveyEntity).findOneByOrFail({
           id: survey.id,
         }),
-      ).toMatchObject({ lotterySequence: 2, totalAnswers: 3 });
+      ).toMatchObject({ lotterySequence: 2 });
+      // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+      expect(await surveyStore.countAnswers(survey.id)).toBe(3);
     });
 
     it('같은 번호도 다른 설문에서는 당첨된다', async () => {
@@ -241,7 +242,9 @@ describe.skipIf(adminUrl === undefined)(
         await dataSource.getRepository(SurveyEntity).findOneByOrFail({
           id: survey.id,
         }),
-      ).toMatchObject({ lotterySequence: 1, totalAnswers: 3 });
+      ).toMatchObject({ lotterySequence: 1 });
+      // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+      expect(await surveyStore.countAnswers(survey.id)).toBe(3);
     });
 
     describe('박람회 기능 설정(#302)', () => {
@@ -271,7 +274,9 @@ describe.skipIf(adminUrl === undefined)(
           await dataSource.getRepository(SurveyEntity).findOneByOrFail({
             id: survey.id,
           }),
-        ).toMatchObject({ lotterySequence: 0, totalAnswers: 0 });
+        ).toMatchObject({ lotterySequence: 0 });
+        // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+        expect(await surveyStore.countAnswers(survey.id)).toBe(0);
         expect(
           await dataSource
             .getRepository(SurveyLotteryParticipantEntity)
@@ -290,7 +295,9 @@ describe.skipIf(adminUrl === undefined)(
           await dataSource.getRepository(SurveyEntity).findOneByOrFail({
             id: survey.id,
           }),
-        ).toMatchObject({ lotterySequence: 0, totalAnswers: 1 });
+        ).toMatchObject({ lotterySequence: 0 });
+        // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+        expect(await surveyStore.countAnswers(survey.id)).toBe(1);
 
         features.surveyLottery = true;
         const on = await submit(survey.expoId, '01033334444');
@@ -300,7 +307,9 @@ describe.skipIf(adminUrl === undefined)(
           await dataSource.getRepository(SurveyEntity).findOneByOrFail({
             id: survey.id,
           }),
-        ).toMatchObject({ lotterySequence: 1, totalAnswers: 2 });
+        ).toMatchObject({ lotterySequence: 1 });
+        // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+        expect(await surveyStore.countAnswers(survey.id)).toBe(2);
       });
     });
 
@@ -314,7 +323,9 @@ describe.skipIf(adminUrl === undefined)(
         await dataSource.getRepository(SurveyEntity).findOneByOrFail({
           id: survey.id,
         }),
-      ).toMatchObject({ lotterySequence: 0, totalAnswers: 1 });
+      ).toMatchObject({ lotterySequence: 0 });
+      // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+      expect(await surveyStore.countAnswers(survey.id)).toBe(1);
       expect(
         await dataSource.getRepository(SurveyLotteryParticipantEntity).countBy({
           surveyId: survey.id,

@@ -174,7 +174,9 @@ describe.skipIf(adminUrl === undefined)(
         await dataSource
           .getRepository(SurveyEntity)
           .findOneByOrFail({ id: survey.id }),
-      ).toMatchObject({ title: '바뀐 제목', totalAnswers: 1 });
+      ).toMatchObject({ title: '바뀐 제목' });
+      // 응답 수는 설문 행 컬럼이 아니라 응답 행으로 센다(#137).
+      expect(await surveyStore.countAnswers(survey.id)).toBe(1);
     });
 
     it.each([

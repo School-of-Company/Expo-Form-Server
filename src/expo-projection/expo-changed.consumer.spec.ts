@@ -118,6 +118,7 @@ describe('ExpoChangedConsumer', () => {
       expoId: EXPO_ID,
       deleted: false,
       period: { startedDay: '2030-01-01', finishedDay: '2030-01-02' },
+      features: null,
     });
     expect(producer.send).not.toHaveBeenCalled();
   });

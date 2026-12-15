@@ -46,13 +46,15 @@ export class SurveyPublicAnswerStore {
   constructor(private readonly dataSource: DataSource) {}
 
   /**
-   * 응답을 저장하고 설문의 공개 링크 답변 수(`totalAnswers`)를 늘린다(순번과 같은 UPDATE 한 번, #137). 경품 추첨이 켜져 있으면 같은 트랜잭션에서 이 응답의
-   * 순번을 매겨 당첨인지 정한다.
+   * 응답을 저장한다. 경품 추첨에 들어가는 응답이면 같은 트랜잭션에서 순번을 매겨 당첨인지 정한다. 응답 수는 설문 행의
+   * `totalAnswers`를 늘리지 않고 응답 행으로 센다(`countedInTotal` false, `SurveyStore.countAnswers`).
    *
    * 응답자를 식별하지 않아 같은 응답자의 중복을 막지 않는다.
    *
-   * 설문 행을 먼저 잠근다 — 같은 설문의 순번이 겹치지 않게 줄 세우는 자리이고, 응답 INSERT보다 앞에 둬야
-   * FK 검사의 공유 잠금과 맞물려 교착이 나지 않는다.
+   * 설문 행을 먼저 잠근다. 응답 INSERT보다 앞에 둬야 FK 검사의 공유 잠금과 맞물려 교착이 나지 않는다.
+   * - 추첨에 들어가는 응답(번호 있음)은 `FOR NO KEY UPDATE`로 서로 줄 세운다. 순번이 겹치지 않게 하는 자리다.
+   * - 그 밖의 응답은 `FOR KEY SHARE`로 잡는다. 이 잠금끼리는 서로 막지 않아 한 설문에 몰려도 줄 서지 않는다(#137).
+   * - 두 잠금 모두 조회 상한을 정하는 {@link snapshot}의 `FOR UPDATE`, 설문·박람회 삭제와 부딪혀 순서가 맞는다.
    *
    * `lotteryPhoneNumber`는 당첨됐을 때 문자를 보낼 번호다. 입력하지 않았으면 `null`이고 추첨 대상에서 뺀다 —
    * 순번도 소비하지 않고 당첨되지 않는다(#169). 같은 설문에서 이미 추첨에 참여한 번호도 순번을 소비하지 않는다(#182).
@@ -69,7 +71,10 @@ export class SurveyPublicAnswerStore {
     giftTokenHash: string | null = null,
   ): Promise<DrawOutcome> {
     return this.dataSource.transaction(async (manager) => {
-      const lottery = await this.lockLottery(manager, surveyId);
+      const lottery =
+        lotteryPhoneNumber === null
+          ? await this.lockShared(manager, surveyId)
+          : await this.lockLottery(manager, surveyId);
 
       const inserted = await manager.insert(SurveyPublicAnswerEntity, {
         surveyId,
@@ -80,6 +85,7 @@ export class SurveyPublicAnswerStore {
         // 트랜잭션 시작 시각(now())이 아니라 설문 행을 잠근 뒤의 시각이다. 응답 조회가 같은 행을 잠그고 정한 상한보다
         // 늦게 커밋되는 응답은 반드시 그 상한보다 늦은 시각을 갖는다(#215).
         createdAt: () => 'clock_timestamp()',
+        countedInTotal: false,
       });
 
       // 수령 기록은 응답과 같은 트랜잭션에서 만든다 — 응답만 남거나 토큰만 남는 일이 없다(#239).
@@ -92,22 +98,26 @@ export class SurveyPublicAnswerStore {
       }
 
       // 번호 없는 응답은 추첨에 넣지 않는다(#169). 같은 사람의 반복 당첨을 막을 기준이 없다.
-      const joined =
-        lotteryPhoneNumber !== null && lottery.lottery_enabled
-          ? await this.joinLottery(manager, surveyId, lotteryPhoneNumber)
-          : false;
+      if (
+        lottery === null ||
+        lotteryPhoneNumber === null ||
+        !lottery.lottery_enabled
+      ) {
+        return NOT_WON;
+      }
 
-      // 설문 행 UPDATE는 한 번이다(#137). 응답 수는 늘 1 늘고, 순번은 참여가 새로 인정된 응답만 소비한다.
+      if (!(await this.joinLottery(manager, surveyId, lotteryPhoneNumber))) {
+        return NOT_WON;
+      }
+
+      // 순번은 참여가 새로 인정된 응답만 소비한다. 행을 잠근 채 읽었으므로 이 값 + 1이 방금 매긴 순번이다.
       await manager.query(
-        `UPDATE survey SET total_answers = total_answers + 1, lottery_sequence = lottery_sequence + $2 WHERE id = $1`,
-        [surveyId, joined ? 1 : 0],
+        `UPDATE survey SET lottery_sequence = lottery_sequence + 1 WHERE id = $1`,
+        [surveyId],
       );
-      // 행을 잠근 채 읽었으므로 이 값 + 1이 방금 UPDATE가 매긴 순번이다.
       const sequence = lottery.lottery_sequence + 1;
 
-      return joined &&
-        lotteryPhoneNumber !== null &&
-        lottery.lottery_numbers.includes(sequence)
+      return lottery.lottery_numbers.includes(sequence)
         ? this.recordWin(manager, surveyId, lotteryPhoneNumber, sequence)
         : NOT_WON;
     });
@@ -124,7 +134,8 @@ export class SurveyPublicAnswerStore {
     // shortcut: 서버 시계가 뒤로 가지 않는다고 가정한다. 거꾸로 가면 순번 컬럼(sequence)으로 바꿔야 한다.
     return this.dataSource.transaction(async (manager) => {
       const locked = await manager.query<unknown[]>(
-        `SELECT id FROM survey WHERE id = $1 FOR SHARE`,
+        // 응답 저장의 FOR KEY SHARE·FOR NO KEY UPDATE와 모두 부딪혀야 진행 중인 응답이 끝나길 기다린다(#137, #215).
+        `SELECT id FROM survey WHERE id = $1 FOR UPDATE`,
         [surveyId],
       );
       if (locked.length === 0) {
@@ -180,6 +191,22 @@ export class SurveyPublicAnswerStore {
       [surveyId, snapshotAt],
     );
     return count;
+  }
+
+  /** 추첨에 들어가지 않는 응답용. 서로 막지 않는 잠금으로 설문 행이 아직 있는지만 확인한다. */
+  private async lockShared(
+    manager: EntityManager,
+    surveyId: string,
+  ): Promise<null> {
+    const rows = await manager.query<unknown[]>(
+      `SELECT id FROM survey WHERE id = $1 FOR KEY SHARE`,
+      [surveyId],
+    );
+    if (rows.length === 0) {
+      throw new SurveyNotFoundException();
+    }
+
+    return null;
   }
 
   private async lockLottery(

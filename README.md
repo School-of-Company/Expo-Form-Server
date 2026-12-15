@@ -123,11 +123,11 @@ WHERE event_id = '<알림의 eventId>' AND status = 'PUBLISHED';
 
 ## Expo projection
 
-박람회 조회(폼·설문 생성 때 존재 확인, 당첨 번호 보관 기간 계산의 박람회 기간)는 박람회 서비스가 보내는 `expo.expo.changed`(Expo-Expo-Server#212)로 채운 로컬 프로젝션에서 읽을 수 있다.
+박람회 조회(폼·설문 생성 때 존재 확인, 당첨 번호 보관 기간 계산의 박람회 기간, 설문·추첨 기능 ON/OFF 확인)는 박람회 서비스가 보내는 `expo.expo.changed`(Expo-Expo-Server#212)로 채운 로컬 프로젝션에서 읽을 수 있다.
 
 - `KAFKA_EXPO_PROJECTION_ENABLED=true`일 때만 켜진다(기본 꺼짐). 꺼져 있으면 지금처럼 `GET /internal/expo/{expoId}`로 동기 조회하고 토픽도 구독하지 않는다.
-- 켜면 컨슈머(그룹 `KAFKA_EXPO_CHANGED_GROUP_ID`, 기본 `expo-form-server.expo-changed`)가 박람회별 마지막 `version`보다 큰 이벤트만 반영해 `expo_projection`(박람회 기간만)을 덮어쓰고, tombstone이면 행을 지운다. 반영한 버전은 `expo_projection_version`에 남는다.
-- 프로젝션에 없는 박람회는 동기 조회로 넘어간다(박람회마다 한 번 로그). 처음 켠 뒤 박람회 서비스의 `POST /internal/expo-events/republish`로 전체 상태를 한 번 싣는다.
+- 켜면 컨슈머(그룹 `KAFKA_EXPO_CHANGED_GROUP_ID`, 기본 `expo-form-server.expo-changed`)가 박람회별 마지막 `version`보다 큰 이벤트만 반영해 `expo_projection`(박람회 기간과 기능 키 → `effectiveEnabled` jsonb `features`)을 덮어쓰고, tombstone이면 행을 지운다. 반영한 버전은 `expo_projection_version`에 남는다.
+- 프로젝션에 없는 박람회, 그리고 기능 확인에서 `features`가 없거나 `SURVEY`·`SURVEY_LOTTERY`가 빠진 행은 동기 조회로 넘어간다(박람회마다 한 번 로그). 동기 조회가 실패하면 503이다. 처음 켠 뒤 박람회 서비스의 `POST /internal/expo-events/republish`로 전체 상태를 한 번 싣는다.
 - 해석할 수 없는 메시지와 3번 반영에 실패한 메시지는 `expo.expo.changed.dlt`로 보낸다(운영에서 미리 만든다).
 - 프로그램용 폼 변경 예약·해제(`/internal/forms/by-id/{formId}/changes/{changeId}`)는 박람회 서비스 상태를 바꾸는 호출이라 켜도 동기다.
 

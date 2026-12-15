@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readIntEnv } from '../common/int-env.util.js';
 import { SnakeNamingStrategy } from './snake-naming.strategy.js';
 
 /**
@@ -69,17 +70,10 @@ export function readPoolSettings(
   for (const [field, key] of Object.entries(POOL_ENV_KEYS) as Array<
     [keyof PoolSettings, string]
   >) {
-    const raw = read(key);
-    if (raw === undefined || raw.trim() === '') {
-      continue;
+    const value = readIntEnv(key, read(key), undefined, 1);
+    if (value !== undefined) {
+      settings[field] = value;
     }
-
-    const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value < 1) {
-      throw new Error(`Invalid ${key}: must be a positive integer (${raw})`);
-    }
-
-    settings[field] = value;
   }
 
   return settings;

@@ -46,9 +46,21 @@ export function readLogEnv(
   };
 }
 
+/**
+ * 비동기 stdout. 동기 쓰기는 파이프(pm2)가 막히면 이벤트 루프 전체를 멈춘다(#255).
+ * 버퍼를 모으지 않아(minLength 0) 한가할 때도 줄이 바로 나간다. 종료 시 남은 버퍼를 동기로 비운다.
+ */
+function asyncStdout(): DestinationStream {
+  const stream = pino.destination({ dest: 1, sync: false });
+  process.on('exit', () => {
+    stream.flushSync();
+  });
+  return stream;
+}
+
 export function createPino(
   options: JsonLoggerOptions,
-  stdout: DestinationStream = pino.destination({ dest: 1, sync: true }),
+  stdout: DestinationStream = asyncStdout(),
 ): Pino {
   const level = options.level as Level;
   const streams: pino.StreamEntry[] = [{ level, stream: stdout }];
