@@ -31,8 +31,8 @@ export interface ExpoClient {
   findPeriod(expoId: string): Promise<ExpoPeriod | null>;
 
   /**
-   * 박람회의 현재 기능 설정을 박람회 서비스에서 직접 읽는다. 박람회가 없으면 null이다. 이벤트로 복제한 값은 늦을 수
-   * 있어 OFF인데 새 응답을 받는 근거가 되므로 쓰지 않는다(Expo-Expo-Server#266).
+   * 박람회의 기능 설정(실효값)을 읽는다. 박람회가 없으면 null이다. 프로젝션이 켜져 있으면 `expo.expo.changed`로
+   * 복제한 값을 먼저 보고, 없으면 박람회 서비스에서 직접 읽는다(Expo-Expo-Server#287).
    *
    * @throws {ExternalServiceUnavailableException} 박람회 서비스에 확인할 수 없거나, 응답에 기능 설정이 없거나
    *   해석할 수 없을 때 — 모르는 상태를 ON으로도 OFF로도 대신하지 않는다

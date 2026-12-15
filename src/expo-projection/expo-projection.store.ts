@@ -5,12 +5,17 @@ import type { ExpoChangedEvent } from './expo-changed-event.js';
 
 /**
  * 프로젝션 조회 결과.
- * - `present`: 박람회가 있고 기간을 안다
+ * - `present`: 박람회가 있고 기간을 안다. `features`는 기능 키 → 실효값이고, 기능 설정을 담은 이벤트를 아직
+ *   받지 못했으면 null이다
  * - `deleted`: 박람회가 지워졌다(tombstone을 받았다) — 박람회 서비스의 404와 같은 뜻이다
  * - `miss`: 이 박람회의 이벤트를 아직 받은 적 없다 — 모르는 것이지 없는 것이 아니다
  */
 export type ExpoProjectionLookup =
-  | { state: 'present'; period: ExpoPeriod }
+  | {
+      state: 'present';
+      period: ExpoPeriod;
+      features: Record<string, boolean> | null;
+    }
   | { state: 'deleted' }
   | { state: 'miss' };
 
@@ -29,10 +34,12 @@ export class ExpoProjectionStore {
       deleted: boolean;
       startedDay: string | null;
       finishedDay: string | null;
+      features: Record<string, boolean> | null;
     }> = await this.dataSource.query(
       `SELECT v.deleted AS "deleted",
               p.started_day::text AS "startedDay",
-              p.finished_day::text AS "finishedDay"
+              p.finished_day::text AS "finishedDay",
+              p.features AS "features"
          FROM expo_projection_version v
          LEFT JOIN expo_projection p ON p.expo_id = v.expo_id
         WHERE v.expo_id = $1`,
@@ -50,6 +57,7 @@ export class ExpoProjectionStore {
     return {
       state: 'present',
       period: { startedDay: row.startedDay, finishedDay: row.finishedDay },
+      features: row.features,
     };
   }
 
@@ -86,13 +94,19 @@ export class ExpoProjectionStore {
       }
 
       await manager.query(
-        `INSERT INTO expo_projection (expo_id, started_day, finished_day, updated_at)
-         VALUES ($1, $2, $3, now())
+        `INSERT INTO expo_projection (expo_id, started_day, finished_day, features, updated_at)
+         VALUES ($1, $2, $3, $4, now())
          ON CONFLICT (expo_id) DO UPDATE
             SET started_day = EXCLUDED.started_day,
                 finished_day = EXCLUDED.finished_day,
+                features = EXCLUDED.features,
                 updated_at = now()`,
-        [event.expoId, event.period.startedDay, event.period.finishedDay],
+        [
+          event.expoId,
+          event.period.startedDay,
+          event.period.finishedDay,
+          event.features === null ? null : JSON.stringify(event.features),
+        ],
       );
       return 'applied';
     });

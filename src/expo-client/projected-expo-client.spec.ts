@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/naming-convention -- 기능 키(SURVEY 등)는 박람회 서비스 카탈로그의 외부 계약이다. */
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { ExpoProjectionStore } from '../expo-projection/expo-projection.store.js';
 import type { ExpoClient } from './expo-client.interface.js';
@@ -76,6 +77,37 @@ describe('ProjectedExpoClient', () => {
     delegate.findPeriod.mockRejectedValue(failure);
 
     await expect(client.findPeriod(expoId)).rejects.toBe(failure);
+  });
+
+  it('기능 설정은 프로젝션의 실효값으로 답하고 박람회 서비스를 부르지 않는다', async () => {
+    store.find.mockResolvedValue({
+      state: 'present',
+      period,
+      features: { SURVEY: false, SURVEY_LOTTERY: true, OTHER: true },
+    });
+
+    await expect(client.findFeatures(expoId)).resolves.toEqual({
+      survey: false,
+      surveyLottery: true,
+    });
+    expect(delegate.findFeatures).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['행이 없을 때', { state: 'miss' }],
+    ['tombstone일 때', { state: 'deleted' }],
+    ['기능 설정이 없을 때', { state: 'present', period, features: null }],
+    [
+      '필요한 키가 빠졌을 때',
+      { state: 'present', period, features: { SURVEY: true } },
+    ],
+  ])('%s 기능 설정은 동기 조회로 넘긴다', async (_, found) => {
+    store.find.mockResolvedValue(found);
+    const features = { survey: true, surveyLottery: true };
+    delegate.findFeatures.mockResolvedValue(features);
+
+    await expect(client.findFeatures(expoId)).resolves.toBe(features);
+    expect(delegate.findFeatures).toHaveBeenCalledWith(expoId);
   });
 
   it('폼 변경 예약·해제는 프로젝션을 보지 않고 박람회 서비스로 보낸다', async () => {

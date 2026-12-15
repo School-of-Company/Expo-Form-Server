@@ -8,10 +8,10 @@ import type {
 } from './expo-client.interface.js';
 
 /**
- * 박람회 조회(`exists`, `findPeriod`)를 `expo.expo.changed`로 채운 로컬 프로젝션에서 읽는 {@link ExpoClient}.
+ * 박람회 조회(`exists`, `findPeriod`, `findFeatures`)를 `expo.expo.changed`로 채운 로컬 프로젝션에서 읽는 {@link ExpoClient}.
  *
  * 프로젝션에 아직 없는 박람회(미스)는 원래 클라이언트로 동기 조회한다 — 첫 재발행(republish) 전에 켜도
- * 안전하다. 지워진 박람회(tombstone)는 박람회 서비스의 404와 같게 답한다. 프로그램용 폼 변경 예약·해제는
+ * 안전하다. 지워진 박람회(tombstone)는 `exists`·`findPeriod`에서 박람회 서비스의 404와 같게 답하고, `findFeatures`는 동기 조회로 넘긴다. 프로그램용 폼 변경 예약·해제는
  * 박람회 서비스 상태를 바꾸는 호출이라 그대로 원래 클라이언트로 보낸다.
  * `KAFKA_EXPO_PROJECTION_ENABLED=true`일 때만 쓴다(`ExpoClientModule`).
  */
@@ -44,9 +44,23 @@ export class ProjectedExpoClient implements ExpoClient {
     return found.state === 'present' ? found.period : null;
   }
 
-  /** 기능 설정은 복제본이 늦을 수 있어 늘 박람회 서비스에서 직접 읽는다. */
+  /**
+   * 프로젝션의 기능 실효값으로 답한다. 행이 없거나 tombstone이거나 기능 설정이 없으면(삭제 중 포함)(필요한 키가 빠진 경우 포함) 동기 조회로
+   * 넘긴다 — 모르는 설정을 ON으로도 OFF로도 대신하지 않는다.
+   */
   async findFeatures(expoId: string): Promise<ExpoFeatures | null> {
-    return this.delegate.findFeatures(expoId);
+    const found = await this.store.find(expoId);
+    // tombstone도 동기 조회로 넘긴다. 박람회 서비스가 404면 delegate가 null을 준다.
+    const survey =
+      found.state === 'present' ? found.features?.SURVEY : undefined;
+    const surveyLottery =
+      found.state === 'present' ? found.features?.SURVEY_LOTTERY : undefined;
+    if (survey === undefined || surveyLottery === undefined) {
+      this.logMiss(expoId);
+      return this.delegate.findFeatures(expoId);
+    }
+
+    return { survey, surveyLottery };
   }
 
   async reserveProgramFormUpdate(
