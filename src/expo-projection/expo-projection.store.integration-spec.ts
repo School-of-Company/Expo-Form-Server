@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/naming-convention -- 기능 키(SURVEY 등)는 박람회 서비스 카탈로그의 외부 계약이다. */
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import { DataSource } from 'typeorm';
@@ -25,6 +26,7 @@ function changed(
     expoId,
     deleted: false,
     period: { startedDay: '2030-01-01', finishedDay },
+    features: { SURVEY: true, SURVEY_LOTTERY: false },
   };
 }
 
@@ -82,6 +84,7 @@ describe.skipIf(adminUrl === undefined)('박람회 프로젝션 / PostgreSQL', (
     await expect(store.find(expoId)).resolves.toEqual({
       state: 'present',
       period: { startedDay: '2030-01-01', finishedDay: '2030-01-05' },
+      features: { SURVEY: true, SURVEY_LOTTERY: false },
     });
   });
 

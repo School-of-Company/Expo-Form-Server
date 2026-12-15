@@ -21,6 +21,10 @@ const changedSchema = envelopeSchema.extend({
   expo: z.looseObject({
     startedDay: z.string().regex(DAY_PATTERN),
     finishedDay: z.string().regex(DAY_PATTERN),
+    // 기능 설정(Expo-Expo-Server#287). 없는 이벤트는 기능 설정을 모르는 것이라 null로 두고 동기 조회로 넘긴다.
+    features: z
+      .array(z.looseObject({ key: z.string(), effectiveEnabled: z.boolean() }))
+      .optional(),
   }),
 });
 
@@ -29,14 +33,21 @@ const expoChangedEventSchema = z.discriminatedUnion('deleted', [
   changedSchema,
 ]);
 
-/** 프로젝션에 반영할 이벤트. tombstone이면 `period`가 없다. */
+/**
+ * 프로젝션에 반영할 이벤트. tombstone이면 `period`가 없다. `features`는 기능 키 → 실효값(`effectiveEnabled`)이고,
+ * 이벤트에 기능 설정이 없으면 null이다.
+ */
 export type ExpoChangedEvent = {
   eventId: string;
   version: number;
   expoId: string;
 } & (
   | { deleted: true }
-  | { deleted: false; period: { startedDay: string; finishedDay: string } }
+  | {
+      deleted: false;
+      period: { startedDay: string; finishedDay: string };
+      features: Record<string, boolean> | null;
+    }
 );
 
 /**
@@ -63,12 +74,15 @@ export function parseExpoChangedEvent(
     return { eventId, version, expoId, deleted: true };
   }
 
-  const { startedDay, finishedDay } = parsed.data.expo;
+  const { startedDay, finishedDay, features } = parsed.data.expo;
   return {
     eventId,
     version,
     expoId,
     deleted: false,
     period: { startedDay, finishedDay },
+    features: features
+      ? Object.fromEntries(features.map((f) => [f.key, f.effectiveEnabled]))
+      : null,
   };
 }

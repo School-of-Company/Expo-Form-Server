@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/naming-convention -- 기능 키(SURVEY 등)는 박람회 서비스 카탈로그의 외부 계약이다. */
 import { describe, expect, it } from 'vitest';
 import { parseExpoChangedEvent } from './expo-changed-event.js';
 
@@ -19,6 +20,15 @@ describe('parseExpoChangedEvent', () => {
         startedDay: '2030-01-01',
         finishedDay: '2030-01-02',
         deleting: false,
+        featureRevision: 3,
+        features: [
+          { key: 'SURVEY', configuredEnabled: true, effectiveEnabled: true },
+          {
+            key: 'SURVEY_LOTTERY',
+            configuredEnabled: true,
+            effectiveEnabled: false,
+          },
+        ],
       },
       standardPrograms: [{ id: 1 }],
       trainingPrograms: [],
@@ -32,7 +42,18 @@ describe('parseExpoChangedEvent', () => {
       expoId: envelope.expoId,
       deleted: false,
       period: { startedDay: '2030-01-01', finishedDay: '2030-01-02' },
+      features: { SURVEY: true, SURVEY_LOTTERY: false },
     });
+  });
+
+  it('기능 설정이 없는 변경 이벤트는 features를 null로 읽는다', () => {
+    const value = JSON.stringify({
+      ...envelope,
+      deleted: false,
+      expo: { startedDay: '2030-01-01', finishedDay: '2030-01-02' },
+    });
+
+    expect(parseExpoChangedEvent(value)).toMatchObject({ features: null });
   });
 
   it('tombstone은 상태 없이 삭제 이벤트로 읽는다', () => {
