@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
-import { currentTrace, type TraceContext } from './trace-context.js';
+import type { SpanContext } from '@opentelemetry/api';
+import { currentTrace } from './trace-context.js';
 import { traceContextMiddleware } from './trace-context.middleware.js';
 
 describe('traceContextMiddleware', () => {
@@ -9,7 +10,7 @@ describe('traceContextMiddleware', () => {
     let seen: string | undefined;
 
     traceContextMiddleware(
-      { header: () => undefined } as unknown as Request,
+      { headers: {} } as unknown as Request,
       { setHeader } as unknown as Response,
       () => {
         seen = currentTrace()?.traceId;
@@ -21,14 +22,14 @@ describe('traceContextMiddleware', () => {
   });
 
   it('들어온 traceparent·tracestate로 같은 trace를 이어 받는다', () => {
-    const headers: Record<string, string> = {
+    const headers = {
       traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
       tracestate: 'congo=t61rcWkgMzE',
     };
-    let seen: TraceContext | undefined;
+    let seen: SpanContext | undefined;
 
     traceContextMiddleware(
-      { header: (name: string) => headers[name] } as unknown as Request,
+      { headers } as unknown as Request,
       { setHeader: vi.fn() } as unknown as Response,
       () => {
         seen = currentTrace();
@@ -36,6 +37,6 @@ describe('traceContextMiddleware', () => {
     );
 
     expect(seen?.traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736');
-    expect(seen?.tracestate).toBe('congo=t61rcWkgMzE');
+    expect(seen?.traceState?.get('congo')).toBe('t61rcWkgMzE');
   });
 });

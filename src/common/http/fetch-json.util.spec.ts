@@ -10,8 +10,8 @@ import {
 import { z } from 'zod';
 import {
   createTraceContext,
-  formatTraceparent,
   runWithTrace,
+  traceHeaders,
 } from '../../tracing/trace-context.js';
 import { ExternalServiceError } from './external-service.error.js';
 import { fetchJson, postJson } from './fetch-json.util.js';
@@ -162,7 +162,7 @@ describe('traceparent 전파', () => {
     for (const [, init] of fetchMock.mock.calls as Array<
       [string, { headers: Record<string, string> }]
     >) {
-      expect(init.headers.traceparent).toBe(formatTraceparent(context));
+      expect(init.headers.traceparent).toBe(traceHeaders(context).traceparent);
     }
 
     expect(
@@ -173,10 +173,10 @@ describe('traceparent 전파', () => {
   });
 
   it('이어 받은 tracestate는 그대로 싣고, 없으면 tracestate 헤더를 보내지 않는다', async () => {
-    const joined = createTraceContext(
-      '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
-      'congo=t61rcWkgMzE,rojo=00f067aa0ba902b7',
-    );
+    const joined = createTraceContext({
+      traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+      tracestate: 'congo=t61rcWkgMzE,rojo=00f067aa0ba902b7',
+    });
 
     await runWithTrace(joined, async () =>
       fetchJson('http://x/y', z.object({ ok: z.boolean() })),

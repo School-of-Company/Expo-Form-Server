@@ -11,10 +11,7 @@ export function traceContextMiddleware(
   response: Response,
   next: NextFunction,
 ): void {
-  const context = createTraceContext(
-    request.header('traceparent'),
-    request.header('tracestate'),
-  );
+  const context = createTraceContext(request.headers);
   response.setHeader('X-Trace-Id', context.traceId);
   runWithTrace(context, next);
 }
