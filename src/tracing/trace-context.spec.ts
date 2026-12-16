@@ -36,6 +36,17 @@ describe('trace context', () => {
     );
   });
 
+  it('플래그 03(sampled + random)도 sampled로 보고 같은 trace에 잇는다', () => {
+    const span = createTraceContext({
+      traceparent: `00-${TRACE_ID}-${SPAN_ID}-03`,
+    });
+
+    expect(span.traceId).toBe(TRACE_ID);
+    expect(traceHeaders(span).traceparent).toBe(
+      `00-${TRACE_ID}-${span.spanId}-01`,
+    );
+  });
+
   it('유효한 traceparent와 함께 온 tracestate를 하위 호출에 넘긴다', () => {
     const span = createTraceContext({
       traceparent: TRACEPARENT,
