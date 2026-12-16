@@ -172,6 +172,30 @@ describe('traceparent 전파', () => {
     ).toBe('secret');
   });
 
+  it('이어 받은 tracestate는 그대로 싣고, 없으면 tracestate 헤더를 보내지 않는다', async () => {
+    const joined = createTraceContext(
+      '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+      'congo=t61rcWkgMzE,rojo=00f067aa0ba902b7',
+    );
+
+    await runWithTrace(joined, async () =>
+      fetchJson('http://x/y', z.object({ ok: z.boolean() })),
+    );
+    await runWithTrace(createTraceContext(), async () =>
+      fetchJson('http://x/y', z.object({ ok: z.boolean() })),
+    );
+
+    const [withState, withoutState] = (
+      fetchMock.mock.calls as Array<
+        [string, { headers: Record<string, string> }]
+      >
+    ).map(([, init]) => init.headers);
+    expect(withState?.tracestate).toBe(
+      'congo=t61rcWkgMzE,rojo=00f067aa0ba902b7',
+    );
+    expect(withoutState).not.toHaveProperty('tracestate');
+  });
+
   it('요청 밖에서는 traceparent를 붙이지 않는다', async () => {
     await fetchJson('http://x/y', z.object({ ok: z.boolean() }));
 
